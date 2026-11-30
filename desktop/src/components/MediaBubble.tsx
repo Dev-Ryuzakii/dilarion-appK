@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { downloadMedia, downloadDecoyFile, downloadDecoyVoice, downloadDecoyImage, confirmMasterToken, documentQACopilot, transcribeCopilot } from '../services/api';
 import { CameraIcon, MicIcon as MicIconSvg, PaperclipIcon as PaperclipIconSvg, SpinnerIcon, CloseIcon, SparkleIcon } from './Icons';
 import CopilotResultModal from './CopilotResultModal';
 import { userMessage } from '../services/errors';
+
+const DocumentPreview = lazy(() => import('./DocumentPreview'));
 
 /** Best-effort check that bytes are readable text, not binary — Document Q&A
  * only makes sense for text content, and there's no server-side extraction
@@ -124,11 +126,7 @@ function MediaLightbox({ src, kind, onClose }: { src: string; kind: MediaKind; o
             style={{ maxWidth: '90vw', maxHeight: '82vh', borderRadius: 8, background: '#000' }}
           />
         ) : kind === 'file' ? (
-          <iframe
-            src={src}
-            title="document"
-            style={{ width: '80vw', height: '82vh', border: 'none', borderRadius: 8, background: '#fff' }}
-          />
+          <div style={{ color: '#fff' }}>This attachment cannot be previewed as an image.</div>
         ) : (
           <img
             src={src}
@@ -834,8 +832,8 @@ function VisualMediaBubble({
 
 // ── DocumentBubble ─────────────────────────────────────────────────────────────
 
-// data: URL, kept only in memory for as long as the viewer is open — nothing
-// here ever touches disk, matching how images/video are already handled above.
+// data: URLs are used for image/video media above. Documents are rendered from
+// bytes in memory by PDF.js; a PDF in a data: iframe is blank in the Tauri webview.
 function toDataUrl(bytes: Uint8Array, mime: string): string {
   let b64 = '';
   for (let i = 0; i < bytes.length; i++) b64 += String.fromCharCode(bytes[i]);
@@ -866,7 +864,7 @@ export function DocumentBubble({
   const [error, setError] = useState<string | null>(null);
   const [tokenInputVisible, setTokenInputVisible] = useState(false);
   const [tokenValue, setTokenValue] = useState('');
-  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  const [viewerData, setViewerData] = useState<{ bytes: Uint8Array; mime: string } | null>(null);
   const [documentText, setDocumentText] = useState<string | null>(null);
   const [qaResult, setQaResult] = useState<{ title: string; loading: boolean; error: string | null; content: string | null } | null>(null);
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -882,17 +880,19 @@ export function DocumentBubble({
   function closeViewer() {
     // Drop decoded document bytes from memory on close. The encrypted source
     // remains on the server and can be fetched again when reopened.
-    setViewerUrl(null);
+    setViewerData(null);
   }
 
   // Also used to reopen the decoy after the viewer's been closed once — nothing
   // stays cached client-side, so that's a plain re-fetch, not a special case.
   async function loadDecoy() {
+    setViewerData(null);
+    setStage('loading');
     setError(null);
     try {
       const blob = await downloadDecoyFile(token, mediaId);
       const buf = new Uint8Array(await blob.arrayBuffer());
-      setViewerUrl(toDataUrl(buf, 'application/pdf'));
+      setViewerData({ bytes: buf, mime: sniffMedia(buf).mime });
       setStage('decoy');
     } catch {
       setError("Couldn't load this. Check your connection and try again.");
@@ -914,7 +914,7 @@ export function DocumentBubble({
       const blob = await downloadMedia(token, mediaId);
       const buf = new Uint8Array(await blob.arrayBuffer());
       const { mime } = sniffMedia(buf);
-      setViewerUrl(toDataUrl(buf, mime));
+      setViewerData({ bytes: buf, mime });
       setDocumentText(mime === 'application/octet-stream' && looksLikeText(buf) ? new TextDecoder().decode(buf) : null);
       setStage('revealed');
       setTokenInputVisible(false);
@@ -926,7 +926,8 @@ export function DocumentBubble({
       if (relockTimerRef.current) clearTimeout(relockTimerRef.current);
       relockTimerRef.current = setTimeout(() => {
         setDocumentText(null);
-        loadDecoy();
+        setViewerData(null);
+        setStage('decoy');
       }, 30000);
       // Message removal happens on viewer close (closeViewer), not here — see
       // its comment for why.
@@ -950,7 +951,7 @@ export function DocumentBubble({
     clickTimerRef.current = setTimeout(() => {
       clickTimerRef.current = null;
       if (stage === 'idle') loadDecoy();
-      else if (stage === 'decoy' && !viewerUrl) loadDecoy();
+      else if (stage === 'decoy' && !viewerData) loadDecoy();
     }, 280);
   }
 
@@ -1060,7 +1061,11 @@ export function DocumentBubble({
         </div>
       )}
       {error && <span style={{ fontSize: '0.72rem', color: '#ef4444' }}>{error}</span>}
-      {viewerUrl && <MediaLightbox src={viewerUrl} kind="file" onClose={closeViewer} />}
+      {viewerData && (
+        <Suspense fallback={<div role="status" style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,0.92)', color: '#fff' }}>Loading document…</div>}>
+          <DocumentPreview key={stage} bytes={viewerData.bytes} mime={viewerData.mime} onClose={closeViewer} />
+        </Suspense>
+      )}
       {qaResult && (
         <CopilotResultModal
           title={qaResult.title}
