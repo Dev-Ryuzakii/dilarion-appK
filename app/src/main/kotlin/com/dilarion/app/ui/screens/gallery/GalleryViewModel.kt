@@ -4,7 +4,14 @@ import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dilarion.app.calls.ConnectPhase
+import com.dilarion.app.calls.connectFailureMessage
+import com.dilarion.app.calls.connectRoomWithRetry
+import com.dilarion.app.calls.isFatalJoinError
+import com.dilarion.app.calls.isFinalDisconnect
 import com.dilarion.app.calls.notifyConferenceLeft
+import com.dilarion.app.calls.sleepUnlessNetworkReturns
+import com.dilarion.app.data.model.LiveKitTokenResponse
 import com.dilarion.app.data.api.ApiService
 import com.dilarion.app.data.model.BreakoutGroupInput
 import com.dilarion.app.data.model.BreakoutStartRequest
@@ -19,7 +26,6 @@ import com.dilarion.app.security.SessionManager
 import com.dilarion.app.services.PresenceService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.livekit.android.ConnectOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
@@ -31,6 +37,9 @@ import io.livekit.android.room.track.VideoTrack
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.screencapture.ScreenCaptureParams
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -125,7 +134,15 @@ data class GalleryUiState(
     /** "voice" | "video" from the server, for the call title and camera. */
     val callType: String? = null,
     val captions: CaptionsUi = CaptionsUi(),
+    /** Joining again after the room dropped ("Reconnecting…" instead of "Connecting…"). */
+    val reconnecting: Boolean = false,
+    /** Where the join ladder is, for "Trying another route (n of 8)". */
+    val joinPhase: ConnectPhase? = null,
+    /** The join failed for a reason worth retrying: show Try again. */
+    val retryable: Boolean = false,
 )
+
+private const val AUTO_RETRY_MS = 8_000L
 
 /**
  * Group video via self-hosted LiveKit — the SFU room every group call (2+
@@ -164,6 +181,12 @@ class GalleryViewModel @Inject constructor(
     private val departed = mutableSetOf<String>()
     private val gson = com.google.gson.Gson()
     private var lastCaptionId = 0
+    /** The running join ladder, if any. A new join cancels the old one. */
+    private var joinJob: Job? = null
+    private var autoRetryJob: Job? = null
+    /** Fully joined. Only then does a Disconnected event mean "rejoin". */
+    private var inRoom = false
+    private var everJoined = false
 
     init {
         viewModelScope.launch {
@@ -246,10 +269,7 @@ class GalleryViewModel @Inject constructor(
      *  (the parent meeting or a breakout room) — used for breakout switching,
      *  never called for the initial join (that's connect()). */
     private fun switchRoom(targetConferenceId: Int) {
-        room?.disconnect()
-        room?.release()
-        room = null
-        _uiState.value = _uiState.value.copy(tiles = emptyList(), connecting = true, sharingScreen = false)
+        // connectRoom leaves the current room before joining the next one.
         connectRoom(targetConferenceId, lastMicOn, lastCamOn, lastDisplayName)
     }
 
@@ -444,120 +464,185 @@ class GalleryViewModel @Inject constructor(
         connectRoom(conferenceId, initialMicOn, initialCamOn, displayName)
     }
 
-    private fun connectRoom(conferenceId: Int, initialMicOn: Boolean, initialCamOn: Boolean, displayName: String?) {
-        currentConferenceId = conferenceId
-        _uiState.value = _uiState.value.copy(micOn = initialMicOn, camOn = initialCamOn, connecting = true, error = null)
+    /** "Try again" after the ladder ran out, and the 8 s / network-back auto retry. */
+    fun retryJoin() {
+        if (currentConferenceId <= 0) return
+        connectRoom(currentConferenceId, lastMicOn, lastCamOn, lastDisplayName, rejoin = everJoined)
+    }
+
+    /** The room dropped for a network reason. Join again in the background. */
+    private fun rejoin() {
+        if (currentConferenceId <= 0) return
+        connectRoom(currentConferenceId, lastMicOn, lastCamOn, lastDisplayName, rejoin = true)
+    }
+
+    private fun scheduleAutoRetry() {
+        autoRetryJob?.cancel()
+        autoRetryJob = viewModelScope.launch {
+            sleepUnlessNetworkReturns(context, AUTO_RETRY_MS)
+            if (_uiState.value.retryable) retryJoin()
+        }
+    }
+
+    private fun createRoom(): Room {
+        // Keep subscriptions active while Android creates or replaces its
+        // TextureView. Adaptive streaming can pause the track before the
+        // renderer has a measured size, leaving a black remote tile.
+        // Screen share defaults to the phone's native resolution (e.g.
+        // 1080x2400). Desktop browsers decode that, but many phone
+        // hardware decoders reject frames that large and render black,
+        // so mobile-to-mobile sharing showed a blank screen. Cap it.
+        val r = LiveKit.create(
+            context,
+            RoomOptions(
+                adaptiveStream = false,
+                dynacast = false,
+                screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
+                    isScreencast = true,
+                    captureParams = screenShareCaptureParams(),
+                ),
+            ),
+            LiveKitOverrides(),
+        )
         viewModelScope.launch {
+            // Room.events is an EventListenable<RoomEvent>, not the Flow itself -
+            // its own .events property is the SharedFlow to collect.
+            r.events.events.collect { event ->
+                if (room !== r) return@collect
+                when (event) {
+                    is RoomEvent.ParticipantConnected -> {
+                        departed.remove(participantKey(event.participant))
+                        upsertTile(event.participant, false)
+                    }
+                    is RoomEvent.ParticipantDisconnected -> {
+                        val key = participantKey(event.participant)
+                        if (key.isNotBlank()) departed.add(key)
+                        removeTile(key)
+                        reconcileTiles()
+                    }
+                    is RoomEvent.TrackSubscribed -> upsertTile(event.participant, false)
+                    is RoomEvent.TrackUnsubscribed -> upsertTile(event.participant, false)
+                    is RoomEvent.TrackPublished -> refreshParticipant(event.participant)
+                    is RoomEvent.TrackUnpublished -> refreshParticipant(event.participant)
+                    is RoomEvent.TrackMuted -> refreshParticipant(event.participant)
+                    is RoomEvent.TrackUnmuted -> refreshParticipant(event.participant)
+                    is RoomEvent.ActiveSpeakersChanged -> updateActiveSpeakers(event.speakers)
+                    // LiveKit is repairing the media path itself (ICE restart).
+                    // Say so instead of freezing silently.
+                    is RoomEvent.Reconnecting -> if (inRoom) _uiState.value = _uiState.value.copy(reconnecting = true)
+                    is RoomEvent.Reconnected -> if (inRoom) _uiState.value = _uiState.value.copy(reconnecting = false)
+                    // LiveKit gave up repairing it. A network drop is not a
+                    // hangup: join again with a fresh token and the next route.
+                    // Before the join finished, a drop is the ladder's business.
+                    is RoomEvent.Disconnected -> if (inRoom) {
+                        inRoom = false
+                        if (!isFinalDisconnect(event.reason)) rejoin()
+                    }
+                    else -> {}
+                }
+            }
+        }
+        return r
+    }
+
+    private fun connectRoom(
+        conferenceId: Int,
+        initialMicOn: Boolean,
+        initialCamOn: Boolean,
+        displayName: String?,
+        rejoin: Boolean = false,
+    ) {
+        currentConferenceId = conferenceId
+        autoRetryJob?.cancel()
+        joinJob?.cancel()
+        inRoom = false
+        // A fresh Room each time: a room that dropped mid-call can hold stale
+        // peer connections, and its old tracks must not linger as tiles.
+        room?.let { old -> runCatching { old.disconnect() }; runCatching { old.release() } }
+        room = null
+        _uiState.value = _uiState.value.copy(
+            micOn = initialMicOn,
+            camOn = initialCamOn,
+            connecting = true,
+            reconnecting = rejoin,
+            joinPhase = null,
+            retryable = false,
+            error = null,
+            tiles = emptyList(),
+            sharingScreen = false,
+        )
+        joinJob = viewModelScope.launch {
             val token = sessionManager.sessionToken.first() ?: return@launch
-            runCatching {
-                val resp = apiService.getLiveKitToken("Bearer $token", conferenceId, displayName)
-                if (!resp.isSuccessful) throw when (resp.code()) {
-                    // The conference closed (everyone left) before this join.
-                    404 -> CallJoinException("This call has already ended.")
-                    403 -> CallJoinException("You're not part of this call.")
-                    503 -> CallJoinException("Group video isn't set up on this server yet.")
-                    else -> IllegalStateException("Failed to get video token (${resp.code()})")
-                }
-                val body = resp.body() ?: throw IllegalStateException("Failed to get video token")
-
-                val kind = body.kind ?: if (_uiState.value.isAdHocCall) "call" else "meeting"
-                val adHoc = kind != "meeting"
-                var cam = initialCamOn
-                if (adHoc && !appliedServerCallType && (body.callType == "voice" || body.callType == "video")) {
-                    appliedServerCallType = true
-                    cam = body.callType == "video"
-                    lastCamOn = cam
-                }
-                _uiState.value = _uiState.value.copy(
-                    isAdHocCall = adHoc,
-                    callType = body.callType ?: _uiState.value.callType,
-                    camOn = cam,
-                    isHost = if (adHoc) body.isHost else _uiState.value.isHost,
-                    waiting = if (adHoc) emptyList() else _uiState.value.waiting,
+            val r = createRoom()
+            room = r
+            // Let the event collector start before connect, or tracks that
+            // subscribe during connect are missed.
+            yield()
+            try {
+                connectRoomWithRetry(
+                    context = context,
+                    room = r,
+                    api = apiService,
+                    bearer = "Bearer $token",
+                    conferenceId = conferenceId,
+                    displayName = displayName,
+                    onPhase = { phase -> if (room === r) _uiState.value = _uiState.value.copy(joinPhase = phase) },
+                    onCreds = { body -> applyCreds(body, conferenceId, rejoin) },
                 )
-                if (!adHoc) {
-                    loadWaitingRoom(parentConferenceId.takeIf { it > 0 } ?: conferenceId)
-                    resetCaptions()
-                    refreshCaptions()
-                }
-
-                // Keep subscriptions active while Android creates or replaces its
-                // TextureView. Adaptive streaming can pause the track before the
-                // renderer has a measured size, leaving a black remote tile.
-                // Screen share defaults to the phone's native resolution (e.g.
-                // 1080x2400). Desktop browsers decode that, but many phone
-                // hardware decoders reject frames that large and render black,
-                // so mobile-to-mobile sharing showed a blank screen. Cap it.
-                val r = LiveKit.create(
-                    context,
-                    RoomOptions(
-                        adaptiveStream = false,
-                        dynacast = false,
-                        screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
-                            isScreencast = true,
-                            captureParams = screenShareCaptureParams(),
-                        ),
-                    ),
-                    LiveKitOverrides(),
-                )
-                room = r
-
-                viewModelScope.launch {
-                    // Room.events is an EventListenable<RoomEvent>, not the Flow itself -
-                    // its own .events property is the SharedFlow to collect.
-                    r.events.events.collect { event ->
-                        when (event) {
-                            is RoomEvent.ParticipantConnected -> {
-                                departed.remove(participantKey(event.participant))
-                                upsertTile(event.participant, false)
-                            }
-                            is RoomEvent.ParticipantDisconnected -> {
-                                val key = participantKey(event.participant)
-                                if (key.isNotBlank()) departed.add(key)
-                                removeTile(key)
-                                reconcileTiles()
-                            }
-                            is RoomEvent.TrackSubscribed -> upsertTile(event.participant, false)
-                            is RoomEvent.TrackUnsubscribed -> upsertTile(event.participant, false)
-                            is RoomEvent.TrackPublished -> refreshParticipant(event.participant)
-                            is RoomEvent.TrackUnpublished -> refreshParticipant(event.participant)
-                            is RoomEvent.TrackMuted -> refreshParticipant(event.participant)
-                            is RoomEvent.TrackUnmuted -> refreshParticipant(event.participant)
-                            is RoomEvent.ActiveSpeakersChanged -> updateActiveSpeakers(event.speakers)
-                            else -> {}
-                        }
-                    }
-                }
-
-                // Direct UDP fails on plenty of real-world networks (restrictive
-                // NATs, some corporate/mobile networks) - the same TURN relay the
-                // 1:1 mesh calls already use lets LiveKit fall back to it.
-                val iceServers = runCatching {
-                    apiService.getIceServers("Bearer $token").body()?.iceServers.orEmpty().map { s ->
-                        val builder = livekit.org.webrtc.PeerConnection.IceServer.builder(s.urls)
-                        if (!s.username.isNullOrBlank()) builder.setUsername(s.username)
-                        if (!s.credential.isNullOrBlank()) builder.setPassword(s.credential)
-                        builder.createIceServer()
-                    }
-                }.getOrElse { emptyList() }
-
-                r.connect(body.url, body.token, ConnectOptions(iceServers = iceServers))
+                if (room !== r) return@launch
+                inRoom = true
+                everJoined = true
                 com.dilarion.app.services.BackgroundConnectionService.setCallActive(context, "meeting", true)
-                r.localParticipant.setMicrophoneEnabled(initialMicOn)
-                r.localParticipant.setCameraEnabled(cam)
+                upsertTile(r.localParticipant, true)
+                r.remoteParticipants.values.forEach { upsertTile(it, false) }
+                // Show the room as soon as media is up; a slow camera must not
+                // hold the whole join on "Connecting…".
+                _uiState.value = _uiState.value.copy(connecting = false, reconnecting = false, joinPhase = null)
+
+                runCatching { r.localParticipant.setMicrophoneEnabled(_uiState.value.micOn) }
+                runCatching { r.localParticipant.setCameraEnabled(_uiState.value.camOn) }
                 val actualCamOn = r.localParticipant.isCameraEnabled
                 _uiState.value = _uiState.value.copy(camOn = actualCamOn)
                 lastCamOn = actualCamOn
-
                 upsertTile(r.localParticipant, true)
-                r.remoteParticipants.values.forEach { upsertTile(it, false) }
-
-                _uiState.value = _uiState.value.copy(connecting = false)
-            }.onFailure { e ->
-                val msg = if (e is CallJoinException) e.message
-                    else e.toUserMessage("Couldn't join the group video call. Check your connection and retry.")
-                _uiState.value = _uiState.value.copy(connecting = false, error = msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (room !== r) return@launch
+                val retryable = !isFatalJoinError(e)
+                _uiState.value = _uiState.value.copy(
+                    connecting = false,
+                    reconnecting = false,
+                    joinPhase = null,
+                    error = connectFailureMessage(e, context, notSetUp = "Group video isn't set up on this server yet."),
+                    retryable = retryable,
+                )
+                if (retryable) scheduleAutoRetry()
             }
+        }
+    }
+
+    /** Server facts from the first token of a join: kind, call type, host. */
+    private fun applyCreds(body: LiveKitTokenResponse, conferenceId: Int, rejoin: Boolean) {
+        val kind = body.kind ?: if (_uiState.value.isAdHocCall) "call" else "meeting"
+        val adHoc = kind != "meeting"
+        var cam = _uiState.value.camOn
+        if (adHoc && !appliedServerCallType && (body.callType == "voice" || body.callType == "video")) {
+            appliedServerCallType = true
+            cam = body.callType == "video"
+            lastCamOn = cam
+        }
+        _uiState.value = _uiState.value.copy(
+            isAdHocCall = adHoc,
+            callType = body.callType ?: _uiState.value.callType,
+            camOn = cam,
+            isHost = if (adHoc) body.isHost else _uiState.value.isHost,
+            waiting = if (adHoc) emptyList() else _uiState.value.waiting,
+        )
+        if (!adHoc) {
+            loadWaitingRoom(parentConferenceId.takeIf { it > 0 } ?: conferenceId)
+            if (!rejoin) resetCaptions()
+            refreshCaptions()
         }
     }
 
@@ -828,6 +913,9 @@ class GalleryViewModel @Inject constructor(
     fun leave() {
         val id = currentConferenceId
         val parent = parentConferenceId
+        inRoom = false
+        joinJob?.cancel()
+        autoRetryJob?.cancel()
         room?.disconnect()
         room?.release()
         room = null
@@ -839,12 +927,10 @@ class GalleryViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        inRoom = false
         room?.disconnect()
         room?.release()
         room = null
         com.dilarion.app.services.BackgroundConnectionService.setCallActive(context, "meeting", false)
     }
 }
-
-/** A join failure with a clear reason the user should see as-is. */
-private class CallJoinException(override val message: String) : Exception(message)

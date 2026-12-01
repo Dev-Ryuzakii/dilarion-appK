@@ -226,19 +226,35 @@ fun GalleryScreen(
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    state.connecting -> Column(
-                        Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        CircularProgressIndicator(color = DilarionRed, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
-                        Spacer(Modifier.height(12.dp))
-                        Text("Connecting…", color = TextMuted, fontSize = 14.sp)
-                    }
-                    state.error != null -> Text(
-                        state.error ?: "", color = SoftRed, textAlign = TextAlign.Center,
+                    state.connecting -> com.dilarion.app.ui.components.JoinLoader(
+                        phase = state.joinPhase,
+                        rejoining = state.reconnecting,
+                        accent = DilarionRed,
                         modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        onLeave = leave,
+                    )
+                    state.error != null -> com.dilarion.app.ui.components.JoinFailed(
+                        message = state.error ?: "",
+                        retryable = state.retryable,
+                        accent = DilarionRed,
+                        onRetry = { viewModel.retryJoin() },
+                        onLeave = leave,
+                        modifier = Modifier.align(Alignment.Center),
                     )
                     else -> TileGrid(state = state, room = viewModel.room)
+                }
+                // LiveKit is repairing the media path in place (ICE restart).
+                if (!state.connecting && state.error == null && state.reconnecting) {
+                    Row(
+                        Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                            .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Reconnecting…", color = Color.White, fontSize = 13.sp)
+                    }
                 }
                 if (!state.connecting && state.error == null && !state.isAdHocCall &&
                     state.captions.enabled && state.captions.showOverlay

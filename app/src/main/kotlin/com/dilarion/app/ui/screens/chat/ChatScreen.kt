@@ -1810,13 +1810,24 @@ private fun MessageBubble(
                 onJoin = card.optInt("conference_id", -1).takeIf { it > 0 }
                     ?.let { confId -> { onJoinMeeting?.invoke(confId, sender) } },
             )
-            "scheduled" -> MeetingInviteCard(
-                isMine = isMine,
-                title = card.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: "Scheduled meeting",
-                subtitle = meetingRange(card.optString("scheduled_at"), card.optInt("duration_minutes", 0)),
-                onJoin = card.optString("join_code").takeIf { it.isNotBlank() }
-                    ?.let { code -> { onJoinScheduledMeeting?.invoke(code, card.optString("title").takeIf { t -> t.isNotBlank() && t != "null" }) } },
-            )
+            "scheduled" -> {
+                val code = card.optString("join_code").takeIf { it.isNotBlank() && it != "null" }
+                val cardTitle = card.optString("title").takeIf { it.isNotBlank() && it != "null" }
+                val whenText = meetingStartText(card.optString("scheduled_at"))
+                val host = card.optString("host_username").takeIf { it.isNotBlank() && it != "null" } ?: sender
+                val link = code?.let { com.dilarion.app.utils.MeetingLinks.linkFor(it, card.optString("join_url")) }
+                val forWhen = if (whenText.isNotBlank()) " for $whenText" else ""
+                MeetingInviteCard(
+                    isMine = isMine,
+                    title = cardTitle ?: "Scheduled meeting",
+                    subtitle = meetingRange(card.optString("scheduled_at"), card.optInt("duration_minutes", 0)),
+                    onJoin = code?.let { c -> { onJoinScheduledMeeting?.invoke(c, cardTitle) } },
+                    link = link,
+                    linkIntro = if (isMine) "You scheduled this meeting$forWhen. Share this link to invite others:"
+                        else "$host scheduled a meeting with you$forWhen. Use this link to join:",
+                    onOpenLink = code?.let { c -> { onJoinScheduledMeeting?.invoke(c, cardTitle) } },
+                )
+            }
             "meeting_recording" -> MeetingInfoCard(
                 isMine = isMine,
                 icon = Icons.Default.VideoLibrary,
@@ -1981,7 +1992,14 @@ private fun MessageBubble(
                         val sticker = com.dilarion.app.ui.components.stickerById(decryptedText.removePrefix("sticker:"))
                         Text(sticker?.glyph ?: "[sticker]", fontSize = 56.sp)
                     } else {
-                        Text(decryptedText ?: message.content ?: "", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                        com.dilarion.app.ui.components.LinkifiedText(
+                            text = decryptedText ?: message.content ?: "",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            linkColor = if (isMine) Color(0xFF1D4ED8) else MaterialTheme.colorScheme.primary,
+                            onTapText = { if (!isPrivateTagged && isEncrypted && decryptedText == null) onTapLocked() },
+                            onLongPress = { showMenu = true },
+                        )
                     }
                     Spacer(Modifier.height(2.dp))
                     Row(
@@ -2231,8 +2249,21 @@ private fun MembersSheetDialog(
 /** content_type values whose content is a JSON card payload, not chat text. */
 private val SYSTEM_CARD_TYPES = setOf("meeting", "meeting_recording", "meeting_notes")
 
+/** Server timestamps may come with or without an offset; bare ones are UTC. */
+private fun parseMeetingStart(iso: String): java.time.ZonedDateTime? = runCatching {
+    java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault())
+}.recoverCatching {
+    java.time.LocalDateTime.parse(iso).atZone(java.time.ZoneOffset.UTC).withZoneSameInstant(java.time.ZoneId.systemDefault())
+}.getOrNull()
+
+/** "Dec 3 at 2:30 PM" for the invite line on a scheduled-meeting card. */
+private fun meetingStartText(scheduledAt: String): String {
+    val start = parseMeetingStart(scheduledAt) ?: return ""
+    return start.format(java.time.format.DateTimeFormatter.ofPattern("MMM d 'at' h:mm a"))
+}
+
 private fun meetingRange(scheduledAt: String, durationMinutes: Int): String = runCatching {
-    val start = java.time.OffsetDateTime.parse(scheduledAt).atZoneSameInstant(java.time.ZoneId.systemDefault())
+    val start = parseMeetingStart(scheduledAt)!!
     val day = java.time.format.DateTimeFormatter.ofPattern("MMM d")
     val time = java.time.format.DateTimeFormatter.ofPattern("h:mm a")
     val end = start.plusMinutes(durationMinutes.toLong())
@@ -2248,19 +2279,27 @@ private fun formatDuration(seconds: Int): String {
 }
 
 @Composable
-private fun MeetingInviteCard(isMine: Boolean, title: String, subtitle: String, onJoin: (() -> Unit)?) {
+private fun MeetingInviteCard(
+    isMine: Boolean,
+    title: String,
+    subtitle: String,
+    onJoin: (() -> Unit)?,
+    link: String? = null,
+    linkIntro: String? = null,
+    onOpenLink: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .widthIn(min = 220.dp, max = 280.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (isMine) ChatBubbleSelf else ChatBubbleOther)
-                .padding(10.dp),
-        ) {
+      Column(
+          modifier = Modifier
+              .widthIn(min = 220.dp, max = 280.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (isMine) ChatBubbleSelf else ChatBubbleOther)
+              .padding(10.dp),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
@@ -2279,6 +2318,38 @@ private fun MeetingInviteCard(isMine: Boolean, title: String, subtitle: String, 
                 ) { Text("Join", fontSize = 13.sp) }
             }
         }
+        if (link != null) {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            var copied by remember { mutableStateOf(false) }
+            LaunchedEffect(copied) {
+                if (copied) { kotlinx.coroutines.delay(1800); copied = false }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (!linkIntro.isNullOrBlank()) {
+                Text(linkIntro, fontSize = 12.sp, color = TextSecondary, lineHeight = 16.sp)
+                Spacer(Modifier.height(4.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    link,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                    modifier = Modifier.weight(1f).clickable(enabled = onOpenLink != null) { onOpenLink?.invoke() },
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(link))
+                        copied = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp),
+                ) { Text(if (copied) "Copied" else "Copy", fontSize = 12.sp) }
+            }
+        }
+      }
     }
 }
 

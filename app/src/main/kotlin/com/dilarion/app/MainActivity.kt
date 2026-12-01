@@ -102,6 +102,8 @@ class MainActivity : FragmentActivity() {
         requestAppPermissions()
         requestBatteryOptimizationExemption()
         pendingIncomingCall = extractIncomingCall(intent)
+        // Saved state means this intent was already handled before a recreate.
+        if (savedInstanceState == null) offerMeetingLink(intent)
         IdleLogoutManager.restore(this)
         setContent {
             DilarionTheme {
@@ -142,6 +144,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        offerMeetingLink(intent)
         val call = extractIncomingCall(intent)
         if (call != null) {
             NotificationHelper.stopRingtone()
@@ -149,6 +152,13 @@ class MainActivity : FragmentActivity() {
             setIntent(intent)
             recreate()
         }
+    }
+
+    /** A meeting link opened from a browser or another app → the lobby, once signed in. */
+    private fun offerMeetingLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val url = intent.dataString ?: return
+        com.dilarion.app.utils.PendingMeetingLink.offer(com.dilarion.app.utils.MeetingLinks.parseMeetingLink(url))
     }
 
     private fun extractIncomingCall(intent: Intent?): IncomingCallData? {

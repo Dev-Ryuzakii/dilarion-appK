@@ -151,4 +151,7 @@ dependencies {
 
     // QR scanning for device linking
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
+    // Plain JVM unit tests (pure helpers such as utils/MeetingLinks.kt).
+    testImplementation("junit:junit:4.13.2")
 }

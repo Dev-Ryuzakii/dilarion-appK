@@ -94,7 +94,11 @@ fun GroupCallScreen(
     }
 
     val statusText = when (state.status) {
-        GroupCallStatus.CONNECTING -> "Connecting…"
+        GroupCallStatus.CONNECTING -> when {
+            state.joinError != null -> "Couldn't connect"
+            state.reconnecting -> "Reconnecting…"
+            else -> "Connecting…"
+        }
         GroupCallStatus.RINGING -> "Ringing…"
         GroupCallStatus.ACTIVE -> state.startedAtMs?.let { fmtDur((nowMs - it).coerceAtLeast(0) / 1000) } ?: ""
         GroupCallStatus.ENDED -> state.endReason ?: "Call ended"
@@ -133,6 +137,15 @@ fun GroupCallScreen(
                 val others = state.tiles.count { !it.isLocal }
                 if (state.status == GroupCallStatus.ACTIVE && others > 0 && room != null) {
                     EveryoneGrid(state.tiles, room, Modifier.fillMaxSize())
+                    // LiveKit is repairing the media path in place (ICE restart).
+                    if (state.reconnecting) {
+                        Text(
+                            "Reconnecting…", color = Color.White, fontSize = 13.sp,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                                .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f))
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
                 } else {
                     Column(
                         Modifier.fillMaxSize(),
@@ -146,10 +159,26 @@ fun GroupCallScreen(
                         Spacer(Modifier.height(18.dp))
                         Text(groupName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            if (state.status == GroupCallStatus.RINGING && groupId != 0) "Ringing group members…" else statusText,
-                            color = Color(0xFF9CA3AF), fontSize = 15.sp,
-                        )
+                        if (state.status == GroupCallStatus.CONNECTING && state.joinError != null) {
+                            com.dilarion.app.ui.components.JoinFailed(
+                                message = state.joinError ?: "",
+                                retryable = state.retryable,
+                                accent = com.dilarion.app.ui.theme.DilarionRed,
+                                onRetry = { viewModel.retryJoin() },
+                                onLeave = { viewModel.finish(null) },
+                            )
+                        } else if (state.status == GroupCallStatus.CONNECTING) {
+                            com.dilarion.app.ui.components.JoinLoader(
+                                phase = state.joinPhase,
+                                rejoining = state.reconnecting,
+                                accent = Color.White,
+                            )
+                        } else {
+                            Text(
+                                if (state.status == GroupCallStatus.RINGING && groupId != 0) "Ringing group members…" else statusText,
+                                color = Color(0xFF9CA3AF), fontSize = 15.sp,
+                            )
+                        }
                     }
                     // Own camera preview while waiting on a video call
                     val me = state.tiles.firstOrNull { it.isLocal }

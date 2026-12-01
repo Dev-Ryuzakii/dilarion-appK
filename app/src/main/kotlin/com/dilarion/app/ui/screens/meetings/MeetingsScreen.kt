@@ -90,8 +90,8 @@ fun MeetingsScreen(
     }
 
     fun submitCode() {
-        val code = parseJoinCode(joinCode)
-        if (code == null) joinError = "Enter a meeting code or paste an invite link." else onJoined(code, null)
+        val code = com.dilarion.app.utils.MeetingLinks.parseJoinInput(joinCode)
+        if (code == null) joinError = "Enter a meeting code or paste a meeting link (web.dilarion.xyz/meet/…)." else onJoined(code, null)
     }
 
     Column(Modifier.fillMaxSize().background(PageBg).statusBarsPadding()) {
@@ -312,15 +312,6 @@ private fun MeetingCard(meeting: MeetingSummary, isMine: Boolean, onJoin: () -> 
             }
         }
     }
-}
-
-/** Accepts a bare code or an invite link (`…/join/CODE` or `?code=CODE`). */
-private fun parseJoinCode(raw: String): String? {
-    val text = raw.trim()
-    if (text.isEmpty()) return null
-    Regex("[?&]code=([A-Za-z0-9_-]+)").find(text)?.let { return it.groupValues[1] }
-    val tail = text.substringBefore('?').trimEnd('/').substringAfterLast('/')
-    return tail.takeIf { it.isNotBlank() }
 }
 
 private fun meetingInstant(iso: String): java.time.ZonedDateTime =

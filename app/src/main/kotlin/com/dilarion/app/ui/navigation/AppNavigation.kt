@@ -122,6 +122,22 @@ fun AppNavigation(pendingIncomingCall: IncomingCallData? = null) {
         )
     }
 
+    // A meeting link (from outside the app, or tapped in a chat) opens the
+    // lobby — but only once the user is signed in and past setup, so the
+    // splash/auth flow can't swallow it. It waits until then.
+    val pendingMeetingCode by com.dilarion.app.utils.PendingMeetingLink.joinCode.collectAsState()
+    LaunchedEffect(pendingMeetingCode, navEntry?.destination?.route) {
+        val code = pendingMeetingCode ?: return@LaunchedEffect
+        val route = navEntry?.destination?.route ?: return@LaunchedEffect
+        val notReady = setOf(
+            Screen.Splash.route, Screen.Auth.route, Screen.Onboarding.route,
+            Screen.SecuritySetup.route, Screen.MasterToken.route,
+        )
+        if (route in notReady) return@LaunchedEffect
+        com.dilarion.app.utils.PendingMeetingLink.consume()
+        navController.navigate(Screen.Lobby.route(mode = "join", joinCode = code, title = "Join meeting"))
+    }
+
     // Inject call from notification intent into overlay VM
     LaunchedEffect(pendingIncomingCall) {
         if (pendingIncomingCall != null) overlayVm.setFromNotification(pendingIncomingCall)

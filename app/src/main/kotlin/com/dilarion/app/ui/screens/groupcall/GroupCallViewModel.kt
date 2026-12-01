@@ -3,14 +3,19 @@ package com.dilarion.app.ui.screens.groupcall
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dilarion.app.calls.ConnectPhase
+import com.dilarion.app.calls.connectFailureMessage
+import com.dilarion.app.calls.connectRoomWithRetry
+import com.dilarion.app.calls.isFatalJoinError
+import com.dilarion.app.calls.isFinalDisconnect
 import com.dilarion.app.calls.notifyConferenceLeft
+import com.dilarion.app.calls.sleepUnlessNetworkReturns
 import com.dilarion.app.data.api.ApiService
 import com.dilarion.app.data.model.GroupCallStartRequest
 import com.dilarion.app.security.SessionManager
 import com.dilarion.app.services.PresenceService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.livekit.android.ConnectOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
@@ -20,6 +25,7 @@ import io.livekit.android.room.participant.Participant
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
@@ -50,6 +56,13 @@ data class GroupCallUiState(
     val camOn: Boolean = false,
     val startedAtMs: Long? = null,
     val notice: String? = null,
+    /** Joining again after the room dropped ("Reconnecting…"). */
+    val reconnecting: Boolean = false,
+    /** Where the join ladder is, for "Trying another route (n of 8)". */
+    val joinPhase: ConnectPhase? = null,
+    /** Every route failed; shown with Try again when [retryable]. */
+    val joinError: String? = null,
+    val retryable: Boolean = false,
 )
 
 /**
@@ -77,6 +90,15 @@ class GroupCallViewModel @Inject constructor(
     private var cameraChangeInProgress = false
     private var everHadOthers = false
     private var noAnswerJob: Job? = null
+    private var bearer: String = ""
+    /** The running join ladder, if any. A new join cancels the old one. */
+    private var joinJob: Job? = null
+    private var autoRetryJob: Job? = null
+    /** Fully joined. Only then does a Disconnected event mean "rejoin". */
+    private var inRoom = false
+    /** A join or rejoin is in flight: an empty room is not "everyone left". */
+    private var joining = false
+    private var everJoined = false
     /** Left the call. Later LiveKit track events must not put their tile back. */
     private val departed = mutableSetOf<String>()
 
@@ -103,6 +125,7 @@ class GroupCallViewModel @Inject constructor(
 
     companion object {
         private const val NO_ANSWER_MS = 60_000L
+        private const val AUTO_RETRY_MS = 8_000L
     }
 
     /** conferenceId < 0 means "start a new call to this group" (caller side). */
@@ -122,124 +145,159 @@ class GroupCallViewModel @Inject constructor(
                 }
                 body.conferenceId
             }
-            connect(bearer, callType == "video")
+            this@GroupCallViewModel.bearer = bearer
+            joinRoom(rejoin = false)
         }
     }
 
-    private suspend fun connect(bearer: String, camOn: Boolean) {
-        runCatching {
-            val me = sessionManager.username.first()
-            // dynacast pauses a camera nobody's renderer has measured yet.
-            // On a phone that meant two of the three people only ever saw
-            // their own tile.
-            val r = LiveKit.create(context, RoomOptions(adaptiveStream = false, dynacast = false), LiveKitOverrides())
-            room = r
+    /** "Try again" after the ladder ran out, and the 8 s / network-back auto retry. */
+    fun retryJoin() {
+        if (conferenceId <= 0 || _uiState.value.status == GroupCallStatus.ENDED) return
+        joinRoom(rejoin = everJoined)
+    }
 
-            viewModelScope.launch {
-                r.events.events.collect { event ->
-                    when (event) {
-                        is RoomEvent.TrackPublished -> {
-                            val pub = event.publication
-                            if (pub is RemoteTrackPublication && pub.source == Track.Source.CAMERA) {
-                                pub.setSubscribed(true)
-                            }
-                            syncFromRoom()
+    private fun scheduleAutoRetry() {
+        autoRetryJob?.cancel()
+        autoRetryJob = viewModelScope.launch {
+            sleepUnlessNetworkReturns(context, AUTO_RETRY_MS)
+            if (_uiState.value.retryable) retryJoin()
+        }
+    }
+
+    private fun createRoom(): Room {
+        // dynacast pauses a camera nobody's renderer has measured yet.
+        // On a phone that meant two of the three people only ever saw
+        // their own tile.
+        val r = LiveKit.create(context, RoomOptions(adaptiveStream = false, dynacast = false), LiveKitOverrides())
+        viewModelScope.launch {
+            r.events.events.collect { event ->
+                if (room !== r) return@collect
+                when (event) {
+                    is RoomEvent.TrackPublished -> {
+                        val pub = event.publication
+                        if (pub is RemoteTrackPublication && pub.source == Track.Source.CAMERA) {
+                            pub.setSubscribed(true)
                         }
-                        is RoomEvent.ParticipantConnected -> {
-                            departed.remove(participantKey(event.participant))
-                            subscribeCameras()
-                            syncFromRoom()
-                        }
-                        is RoomEvent.ParticipantDisconnected -> {
-                            val key = participantKey(event.participant)
-                            if (key.isNotBlank()) departed.add(key)
-                            syncFromRoom()
-                        }
-                        is RoomEvent.TrackSubscribed,
-                        is RoomEvent.TrackUnsubscribed,
-                        is RoomEvent.TrackMuted,
-                        is RoomEvent.TrackUnmuted,
-                        is RoomEvent.TrackUnpublished -> syncFromRoom()
-                        is RoomEvent.ActiveSpeakersChanged -> {
-                            val ids = event.speakers.mapNotNull { it.identity?.value }.toSet()
-                            _uiState.value = _uiState.value.copy(tiles = _uiState.value.tiles.map { it.copy(isSpeaking = ids.contains(it.identity)) })
-                        }
-                        is RoomEvent.Disconnected -> if (_uiState.value.status != GroupCallStatus.ENDED) {
-                            // Not a hangup. Ending here was closing the call for
-                            // everyone else when a video track renegotiated.
-                            _uiState.value = _uiState.value.copy(notice = "Reconnecting…")
-                        }
-                        else -> {}
+                        syncFromRoom()
                     }
+                    is RoomEvent.ParticipantConnected -> {
+                        departed.remove(participantKey(event.participant))
+                        subscribeCameras()
+                        syncFromRoom()
+                    }
+                    is RoomEvent.ParticipantDisconnected -> {
+                        val key = participantKey(event.participant)
+                        if (key.isNotBlank()) departed.add(key)
+                        syncFromRoom()
+                    }
+                    is RoomEvent.TrackSubscribed,
+                    is RoomEvent.TrackUnsubscribed,
+                    is RoomEvent.TrackMuted,
+                    is RoomEvent.TrackUnmuted,
+                    is RoomEvent.TrackUnpublished -> syncFromRoom()
+                    is RoomEvent.ActiveSpeakersChanged -> {
+                        val ids = event.speakers.mapNotNull { it.identity?.value }.toSet()
+                        _uiState.value = _uiState.value.copy(tiles = _uiState.value.tiles.map { it.copy(isSpeaking = ids.contains(it.identity)) })
+                    }
+                    // LiveKit is repairing the media path in place (ICE restart).
+                    is RoomEvent.Reconnecting -> if (inRoom) _uiState.value = _uiState.value.copy(reconnecting = true)
+                    is RoomEvent.Reconnected -> if (inRoom) _uiState.value = _uiState.value.copy(reconnecting = false)
+                    // LiveKit gave up repairing it. Not a hangup — ending here
+                    // closed the call for everyone else when a video track
+                    // renegotiated. Join again with a fresh token and the next
+                    // ICE route. Before the join finished, a drop is the
+                    // ladder's business.
+                    is RoomEvent.Disconnected -> if (inRoom && _uiState.value.status != GroupCallStatus.ENDED) {
+                        inRoom = false
+                        if (!isFinalDisconnect(event.reason)) joinRoom(rejoin = true)
+                    }
+                    else -> {}
                 }
             }
+        }
+        return r
+    }
+
+    /**
+     * Join (or rejoin) the LiveKit room through the retry ladder. Each call
+     * starts from a fresh Room: one that dropped mid-call can hold stale peer
+     * connections.
+     */
+    private fun joinRoom(rejoin: Boolean) {
+        joinJob?.cancel()
+        autoRetryJob?.cancel()
+        aloneJob?.cancel()
+        inRoom = false
+        joining = true
+        room?.let { old -> runCatching { old.disconnect() }; runCatching { old.release() } }
+        room = null
+        _uiState.value = _uiState.value.copy(
+            status = if (_uiState.value.status == GroupCallStatus.ENDED) GroupCallStatus.ENDED else GroupCallStatus.CONNECTING,
+            reconnecting = rejoin,
+            joinPhase = null,
+            joinError = null,
+            retryable = false,
+            tiles = emptyList(),
+        )
+        joinJob = viewModelScope.launch {
+            val r = createRoom()
+            room = r
             // Start listening before connect, or the tracks that subscribe
             // during connect are missed and those faces never appear.
             yield()
-
-            var connected = false
-            var lastError: Throwable? = null
-            repeat(4) { attempt ->
-                val tokenResp = runCatching { apiService.getLiveKitToken(bearer, conferenceId, me) }.getOrNull()
-                if (tokenResp == null || !tokenResp.isSuccessful || tokenResp.body() == null) {
-                    lastError = IllegalStateException(
-                        if (tokenResp?.code() == 503) "Group calls are not set up on this server yet"
-                        else "Couldn't connect the call",
-                    )
-                    delay(700L * (attempt + 1))
-                    return@repeat
-                }
-                val body = tokenResp.body()!!
-                val iceServers = runCatching {
-                    apiService.getIceServers(bearer).body()?.iceServers.orEmpty().map { s ->
-                        val builder = livekit.org.webrtc.PeerConnection.IceServer.builder(s.urls)
-                        if (!s.username.isNullOrBlank()) builder.setUsername(s.username)
-                        if (!s.credential.isNullOrBlank()) builder.setPassword(s.credential)
-                        builder.createIceServer()
+            try {
+                val me = sessionManager.username.first()
+                connectRoomWithRetry(
+                    context = context,
+                    room = r,
+                    api = apiService,
+                    bearer = bearer,
+                    conferenceId = conferenceId,
+                    displayName = me,
+                    onPhase = { phase -> if (room === r) _uiState.value = _uiState.value.copy(joinPhase = phase) },
+                )
+                if (room !== r) return@launch
+                inRoom = true
+                joining = false
+                everJoined = true
+                _uiState.value = _uiState.value.copy(reconnecting = false, joinPhase = null)
+                com.dilarion.app.services.BackgroundConnectionService.setCallActive(context, "group", true)
+                runCatching { r.localParticipant.setMicrophoneEnabled(_uiState.value.micOn) }
+                if (_uiState.value.camOn) runCatching { r.localParticipant.setCameraEnabled(true) }
+                _uiState.value = _uiState.value.copy(camOn = r.localParticipant.isCameraEnabled)
+                subscribeCameras()
+                syncFromRoom()
+                if (r.remoteParticipants.isEmpty() && !everHadOthers) {
+                    _uiState.value = _uiState.value.copy(status = GroupCallStatus.RINGING)
+                    if (noAnswerJob?.isActive != true) {
+                        noAnswerJob = viewModelScope.launch {
+                            delay(NO_ANSWER_MS)
+                            if (!everHadOthers) finish("No answer")
+                        }
                     }
-                }.getOrElse { emptyList() }
-                val joined = runCatching {
-                    r.connect(body.url, body.token, ConnectOptions(autoSubscribe = true, iceServers = iceServers))
                 }
-                if (joined.isFailure) {
-                    lastError = joined.exceptionOrNull()
-                    runCatching { r.disconnect() }
-                    delay(700L * (attempt + 1))
-                    return@repeat
-                }
-                connected = true
-                return@repeat
+                // Tracks often arrive a beat after connect. Read the room again
+                // so a face that subscribed during that beat is still drawn.
+                delay(500)
+                if (room !== r) return@launch
+                subscribeCameras()
+                syncFromRoom()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (room !== r) return@launch
+                joining = false
+                // A 403 from the room token is not a signed-out session.
+                // Saying it was sent people to sign in again.
+                val retryable = !isFatalJoinError(e)
+                _uiState.value = _uiState.value.copy(
+                    reconnecting = false,
+                    joinPhase = null,
+                    joinError = connectFailureMessage(e, context, notSetUp = "Group calls are not set up on this server yet."),
+                    retryable = retryable,
+                )
+                if (retryable) scheduleAutoRetry()
             }
-            if (!connected) {
-                throw lastError ?: IllegalStateException("Couldn't connect the call")
-            }
-            com.dilarion.app.services.BackgroundConnectionService.setCallActive(context, "group", true)
-            runCatching { r.localParticipant.setMicrophoneEnabled(true) }
-            if (camOn) runCatching { r.localParticipant.setCameraEnabled(true) }
-            _uiState.value = _uiState.value.copy(camOn = r.localParticipant.isCameraEnabled)
-            subscribeCameras()
-            syncFromRoom()
-            if (r.remoteParticipants.isEmpty()) {
-                _uiState.value = _uiState.value.copy(status = GroupCallStatus.RINGING)
-                noAnswerJob = viewModelScope.launch {
-                    delay(NO_ANSWER_MS)
-                    if (!everHadOthers) finish("No answer")
-                }
-            }
-            // Tracks often arrive a beat after connect. Read the room again
-            // so a face that subscribed during that beat is still drawn.
-            delay(500)
-            subscribeCameras()
-            syncFromRoom()
-        }.onFailure { e ->
-            // A 403 from the room token is not a signed-out session. Saying
-            // it was ended the call and sent people to sign in again.
-            val msg = if (e is java.io.IOException) {
-                e.toUserMessage("Couldn't connect to the call. Check your connection and retry.")
-            } else {
-                "Couldn't connect to the call. Check your connection and retry."
-            }
-            finish(msg)
         }
     }
 
@@ -276,13 +334,13 @@ class GroupCallViewModel @Inject constructor(
                 status = GroupCallStatus.ACTIVE,
                 startedAtMs = _uiState.value.startedAtMs ?: System.currentTimeMillis(),
             )
-        } else if (everHadOthers) {
+        } else if (everHadOthers && !joining) {
             // A video publish can drop the other person for a moment. Wait
             // before deciding the call is over.
             aloneJob?.cancel()
             aloneJob = viewModelScope.launch {
                 delay(8000)
-                if ((room?.remoteParticipants?.size ?: 0) == 0) finish("Call ended")
+                if (!joining && (room?.remoteParticipants?.size ?: 0) == 0) finish("Call ended")
             }
         }
     }
@@ -382,6 +440,9 @@ class GroupCallViewModel @Inject constructor(
     fun finish(reason: String? = null) {
         if (_uiState.value.status == GroupCallStatus.ENDED) return
         noAnswerJob?.cancel()
+        joinJob?.cancel()
+        autoRetryJob?.cancel()
+        inRoom = false
         room?.disconnect()
         room?.release()
         room = null
