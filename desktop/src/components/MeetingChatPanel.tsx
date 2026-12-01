@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import LinkifiedText from './LinkifiedText';
 import { CloseIcon } from './Icons';
 import {
   ConferenceChatMessage,
@@ -243,7 +244,7 @@ function MeetingChatBubble({
       <div style={bubbleStyle}>
         {showing && decryptedContent !== null ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: '0.82rem', lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: '#fff' }}>{decryptedContent}</span>
+            <span style={{ fontSize: '0.82rem', lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: '#fff' }}><LinkifiedText text={decryptedContent} /></span>
             <span style={{ fontSize: '0.6rem', color: 'rgba(255,255,255,0.4)', fontStyle: 'italic' }}>Clears in 30s</span>
           </div>
         ) : (

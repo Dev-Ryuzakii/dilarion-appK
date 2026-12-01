@@ -4,6 +4,9 @@
 // (same non-E2E precedent as group admin announcements), so it renders
 // unlocked, always visible, with an immediate Join action.
 
+import { useState } from 'react';
+import { meetingLinkFor, openMeetingLink } from '../services/meetingLinks';
+
 export interface MeetingCardPayload {
   /** 'group_call' = WhatsApp-style call to a whole group, not a meeting. */
   kind: 'instant' | 'scheduled' | 'group_call';
@@ -13,6 +16,9 @@ export interface MeetingCardPayload {
   conference_id?: number;
   meeting_id?: number;
   join_code?: string;
+  /** Shareable link; built from join_code when an older server left it out. */
+  join_url?: string | null;
+  host_username?: string;
   title?: string | null;
   scheduled_at?: string;
   duration_minutes?: number;
@@ -37,12 +43,16 @@ export function fmtRange(scheduledAt: string, durationMinutes: number): string {
 export default function MeetingCard({
   content,
   senderUsername,
+  isMine = false,
   onJoin,
 }: {
   content: string;
   senderUsername: string;
+  /** The viewer sent this card (scheduled the meeting). */
+  isMine?: boolean;
   onJoin: JoinMeetingHandler;
 }) {
+  const [copied, setCopied] = useState(false);
   let payload: MeetingCardPayload | null = null;
   try {
     payload = JSON.parse(content);
@@ -75,11 +85,23 @@ export default function MeetingCard({
     }
   }
 
+  const link = !isInstant && payload.join_code ? meetingLinkFor(payload.join_code, payload.join_url) : null;
+  const host = payload.host_username || senderUsername;
+
+  function copyLink() {
+    if (!link) return;
+    navigator.clipboard?.writeText(link).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {});
+  }
+
   return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 220, maxWidth: 360 }}>
     <div
       style={{
         display: 'flex', alignItems: 'center', gap: 12,
-        minWidth: 220, padding: '4px 2px',
+        padding: '4px 2px',
       }}
     >
       <div
@@ -109,6 +131,24 @@ export default function MeetingCard({
       >
         Join
       </button>
+    </div>
+    {link && (
+      <div style={{ fontSize: '0.76rem', lineHeight: 1.45, color: 'var(--text-secondary)', padding: '0 2px 2px' }}>
+        {isMine ? 'You scheduled this meeting' : `${host} scheduled a meeting with you`}{subtitle ? ` for ${subtitle}` : ''}. {isMine ? 'Share this link to invite others:' : 'Use this link to join:'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+          <a
+            href={link}
+            onClick={e => { e.preventDefault(); e.stopPropagation(); if (payload?.join_code) openMeetingLink(payload.join_code); }}
+            style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-all', flex: 1, minWidth: 0 }}
+          >{link}</a>
+          <button
+            onClick={e => { e.stopPropagation(); copyLink(); }}
+            title="Copy link"
+            style={{ background: 'transparent', border: '1px solid var(--border-color)', borderRadius: 999, padding: '3px 10px', fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}
+          >{copied ? 'Copied' : 'Copy'}</button>
+        </div>
+      </div>
+    )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import LinkifiedText from '../components/LinkifiedText';
 import {
   ChatMessage,
   DecoyKind,
@@ -283,7 +284,7 @@ function EncryptedBubble({ token, messageId, decoyContent, masterToken, onDecryp
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={{ fontSize: '0.88rem', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--text-primary)' }}>
-          {decryptedContent}
+          <LinkifiedText text={decryptedContent} />
         </span>
         <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>Clears in 30s</span>
       </div>
@@ -424,7 +425,7 @@ function GroupMsgBubble({
 
   let body: React.ReactNode;
   if (isMeeting(ct)) {
-    body = <MeetingCard content={msg.content} senderUsername={msg.sender} onJoin={onJoinMeeting} />;
+    body = <MeetingCard content={msg.content} senderUsername={msg.sender} isMine={isMineReal} onJoin={onJoinMeeting} />;
   } else if (isPrivateTagged) {
     body = <PrivateTagBubble recipient={msg.recipient || '?'} />;
   } else if (isEncrypted(ct) || isGifOrSticker(ct)) {
@@ -478,7 +479,7 @@ function GroupMsgBubble({
   } else {
     body = (
       <span style={{ fontSize: '0.88rem', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'inherit' }}>
-        {msg.content}
+        <LinkifiedText text={msg.content} />
       </span>
     );
   }

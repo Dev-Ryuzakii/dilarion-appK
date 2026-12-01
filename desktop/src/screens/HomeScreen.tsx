@@ -82,7 +82,11 @@ import GroupPanel from './GroupPanel';
 import { CreateGroupModal, JoinGroupModal } from '../components/GroupDialogs';
 import { CallType, IncomingCall } from './CallModal';
 import { openCallWindow, UPGRADE_TO_GALLERY_EVENT } from '../services/callWindow';
-import { isTauri } from '../services/platform';
+import { isTauri, saveBlob } from '../services/platform';
+import {
+  OPEN_MEETING_LINK_EVENT, takePendingMeetingCode, meetingLinkFor, buildMeetingIcs, meetingInviteText, parseMeetingLink,
+} from '../services/meetingLinks';
+import { prefetchIceServers } from '../services/livekitConnect';
 import InPageCallHost from '../components/InPageCallHost';
 import type { GroupCallInfo } from '../callWindow/GroupCallView';
 import type { JoinMeetingHandler } from '../components/MeetingCard';
@@ -2338,6 +2342,11 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
     | null
   >(null);
   const [waitingRoomState, setWaitingRoomState] = useState<{ conferenceId: number; initialMicOn?: boolean; initialCamOn?: boolean; displayName?: string } | null>(null);
+  // Shown right after scheduling: the meeting's link, to copy or add to a calendar.
+  const [scheduledShare, setScheduledShare] = useState<{
+    joinCode: string; url: string; title: string; scheduledAt: string; durationMinutes: number;
+  } | null>(null);
+  const [shareCopied, setShareCopied] = useState<'link' | 'invite' | null>(null);
   const [chatJoinError, setChatJoinError] = useState<string | null>(null);
   const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
 
@@ -3062,11 +3071,67 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
     }
   }
 
+  // A meeting link tapped anywhere in the app (chat text, a meeting card), or
+  // the /meet/<code> address the web app was opened on, goes to the lobby.
+  const openLobbyForCodeRef = useRef<(code: string) => void>(() => {});
+  openLobbyForCodeRef.current = (code: string) => {
+    if (callWindowOpen || activeGalleryCall) { setChatJoinError('You are already on a call'); return; }
+    setShowMeetings(false);
+    setMeetingLobby({ kind: 'join', joinCode: code, title: null });
+  };
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const code = (e as CustomEvent<{ joinCode?: string }>).detail?.joinCode;
+      if (code) openLobbyForCodeRef.current(code);
+    };
+    window.addEventListener(OPEN_MEETING_LINK_EVENT, onOpen);
+    const pending = takePendingMeetingCode();
+    if (pending) openLobbyForCodeRef.current(pending);
+    return () => window.removeEventListener(OPEN_MEETING_LINK_EVENT, onOpen);
+  }, []);
+
+  // Warm the TURN credentials while the user is still in the lobby, so the
+  // join itself is one round trip.
+  useEffect(() => {
+    if (meetingLobby) prefetchIceServers(token);
+  }, [meetingLobby, token]);
+
+  async function copyShare(kind: 'link' | 'invite') {
+    if (!scheduledShare) return;
+    const when = fmtRange(scheduledShare.scheduledAt, scheduledShare.durationMinutes);
+    const text = kind === 'link'
+      ? scheduledShare.url
+      : meetingInviteText({ title: scheduledShare.title, when, url: scheduledShare.url, host: username });
+    try {
+      await navigator.clipboard.writeText(text);
+      setShareCopied(kind);
+      setTimeout(() => setShareCopied(c => (c === kind ? null : c)), 1800);
+    } catch { /* clipboard blocked */ }
+  }
+
+  async function addShareToCalendar() {
+    if (!scheduledShare) return;
+    const ics = buildMeetingIcs({
+      joinCode: scheduledShare.joinCode,
+      title: scheduledShare.title,
+      startIso: scheduledShare.scheduledAt,
+      durationMinutes: scheduledShare.durationMinutes,
+      url: scheduledShare.url,
+      host: username,
+    });
+    const safe = scheduledShare.title.replace(/[^\w\- ]+/g, '').trim().slice(0, 40) || 'meeting';
+    try {
+      await saveBlob(new Blob([ics], { type: 'text/calendar' }), `${safe}.ics`);
+    } catch (err) {
+      setMeetingsError(userMessage(err, "Couldn't save the calendar file. Please try again."));
+    }
+  }
+
   /** Accepts a bare code or a pasted invite link and opens the join lobby. */
   function joinWithCode() {
     const raw = joinCodeInput.trim();
     if (!raw) return;
-    const code = (raw.match(/([A-Za-z0-9-]{4,})\/?$/)?.[1] ?? raw);
+    const code = parseMeetingLink(raw) ?? (raw.match(/([A-Za-z0-9-]{4,})\/?$/)?.[1] ?? raw);
     if (callWindowOpen || activeGalleryCall) { setChatJoinError('You are already on a call'); return; }
     setMeetingLobby({ kind: 'join', joinCode: code, title: null });
     setJoinCodeInput('');
@@ -3088,7 +3153,8 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
     setScheduling(true);
     setMeetingsError(null);
     try {
-      await createMeeting(token, {
+      const startIso = new Date(scheduleWhen).toISOString();
+      const created = await createMeeting(token, {
         title: scheduleTitle.trim() || undefined,
         scheduledAt: new Date(scheduleWhen).toISOString(),
         durationMinutes,
@@ -3096,6 +3162,14 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
         waitingRoomEnabled: scheduleWaitingRoom,
       });
       setShowScheduleForm(false);
+      setShareCopied(null);
+      setScheduledShare({
+        joinCode: created.join_code,
+        url: meetingLinkFor(created.join_code, created.join_url),
+        title: created.title || scheduleTitle.trim() || 'Dilarion meeting',
+        scheduledAt: created.scheduled_at || startIso,
+        durationMinutes: created.duration_minutes ?? durationMinutes,
+      });
       setScheduleTitle('');
       setScheduleWhen('');
       setScheduleEndWhen('');
@@ -3785,8 +3859,8 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
                           </div>
                           <button
                             className="meeting-code-chip"
-                            onClick={() => { navigator.clipboard?.writeText(m.join_code).catch(() => {}); }}
-                            title="Copy join code"
+                            onClick={() => { navigator.clipboard?.writeText(meetingLinkFor(m.join_code, m.join_url)).catch(() => {}); }}
+                            title="Copy meeting link"
                             style={{ background: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: 999, padding: '6px 12px', fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}
                           >{m.join_code}</button>
                           <button
@@ -4094,6 +4168,52 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
             onClick={() => setChatJoinError(null)}
             style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex' }}
           ><CloseIcon size={14} color="#fff" /></button>
+        </div>
+      )}
+
+      {/* ── MEETING SCHEDULED: share link / add to calendar ─────────────────── */}
+      {scheduledShare && (
+        <div
+          onClick={() => setScheduledShare(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+        >
+          <div
+            role="dialog"
+            aria-label="Meeting scheduled"
+            onClick={e => e.stopPropagation()}
+            style={{ width: 'min(440px, 100%)', background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 18, padding: 22, boxShadow: '0 24px 60px rgba(0,0,0,0.35)', color: 'var(--text-primary)' }}
+          >
+            <div style={{ fontSize: '1.1rem', fontWeight: 800 }}>Meeting scheduled</div>
+            <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 4 }}>
+              {scheduledShare.title} · {fmtRange(scheduledShare.scheduledAt, scheduledShare.durationMinutes)}
+            </div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 14, lineHeight: 1.5 }}>
+              Everyone you invited got it in their chat with this link. Share it with anyone else who should join.
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, background: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: 12, padding: '10px 12px' }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: '0.84rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', userSelect: 'all' }}>{scheduledShare.url}</span>
+              <button
+                onClick={() => copyShare('link')}
+                style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 999, padding: '7px 14px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}
+              >{shareCopied === 'link' ? 'Copied' : 'Copy link'}</button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+              <button
+                onClick={() => copyShare('invite')}
+                style={{ flex: 1, background: 'var(--bg-base)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: 999, padding: '9px 14px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+              >{shareCopied === 'invite' ? 'Invite copied' : 'Copy invitation'}</button>
+              <button
+                onClick={addShareToCalendar}
+                style={{ flex: 1, background: 'var(--bg-base)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: 999, padding: '9px 14px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+              >Add to calendar</button>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+              <button
+                onClick={() => setScheduledShare(null)}
+                style={{ background: 'transparent', color: 'var(--text-secondary)', border: 'none', fontSize: '0.84rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+              >Done</button>
+            </div>
+          </div>
         </div>
       )}
 

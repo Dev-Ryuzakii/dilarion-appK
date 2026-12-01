@@ -7,6 +7,10 @@ import CallWindowApp from "./callWindow/CallWindowApp";
 import { isCallWindow } from "./services/presence";
 import { isTauri } from "./services/platform";
 import { applyAppearance, loadAppearance } from "./theme";
+import { captureMeetingLinkFromLocation } from "./services/meetingLinks";
+
+// Opened on a /meet/<code> link in the browser: remember the code through sign-in.
+captureMeetingLinkFromLocation();
 
 // Theme tokens before first paint, for auth and onboarding too.
 applyAppearance(loadAppearance());

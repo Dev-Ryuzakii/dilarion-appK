@@ -948,6 +948,8 @@ export interface MeetingSummary {
   duration_minutes: number;
   status: 'upcoming' | 'live' | 'ended' | 'cancelled';
   join_code: string;
+  /** Shareable link (https://web.dilarion.xyz/meet/<code>); older servers omit it. */
+  join_url?: string | null;
   creator_username: string;
   group_id: number | null;
   waiting_room_enabled?: boolean;
@@ -964,7 +966,7 @@ export async function createMeeting(
     recurrence?: string;
     waitingRoomEnabled?: boolean;
   },
-): Promise<{ meeting_id: number; join_code: string; scheduled_at: string }> {
+): Promise<{ meeting_id: number; join_code: string; join_url?: string | null; scheduled_at: string; duration_minutes?: number; title?: string | null }> {
   const res = await apiFetch(`${BASE}/meetings/create`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -1112,6 +1114,8 @@ export interface CalendarOccurrence {
   recurrence: string | null;
   status: 'upcoming' | 'live' | 'ended' | 'cancelled';
   join_code: string;
+  /** Shareable link (https://web.dilarion.xyz/meet/<code>); older servers omit it. */
+  join_url?: string | null;
   creator_username: string;
   group_id: number | null;
   waiting_room_enabled: boolean;

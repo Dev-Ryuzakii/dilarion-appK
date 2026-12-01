@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import LinkifiedText from '../components/LinkifiedText';
 import {
   ChatMessage,
   DecoyKind,
@@ -315,7 +316,7 @@ function EncryptedBubble({ token, messageId, decoyContent, masterToken, isMine, 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={{ fontSize: '0.88rem', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-          {decryptedContent}
+          <LinkifiedText text={decryptedContent} />
         </span>
         <span style={{ fontSize: '0.65rem', color: '#6b7280', fontStyle: 'italic' }}>
           Clears in 30s
@@ -599,7 +600,7 @@ function MessageBubble({
       />
     );
   } else if (isMeeting(ct)) {
-    body = <MeetingCard content={msg.content} senderUsername={msg.sender} onJoin={onJoinMeeting} />;
+    body = <MeetingCard content={msg.content} senderUsername={msg.sender} isMine={isMineReal} onJoin={onJoinMeeting} />;
   } else if (isEncrypted(ct) || isGifOrSticker(ct)) {
     body = (
       <EncryptedBubble
@@ -654,7 +655,7 @@ function MessageBubble({
     body = (
       <LockedContent apiToken={token} masterToken={masterToken} onMasterTokenSaved={onMasterTokenSaved}>
         <span style={{ fontSize: '0.88rem', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-          {msg.content}
+          <LinkifiedText text={msg.content} />
         </span>
       </LockedContent>
     );
@@ -777,7 +778,7 @@ export function PendingBubble({ content, timestamp, kind = 'text', filename }: {
           </>
         ) : (
           <span style={{ fontSize: '0.88rem', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-            {content}
+            <LinkifiedText text={content} />
           </span>
         )}
       </div>

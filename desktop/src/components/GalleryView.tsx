@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Room, RoomEvent, Track, RemoteParticipant, TrackPublication, Participant } from 'livekit-client';
+import { Room, RoomEvent, Track, RemoteParticipant, TrackPublication, Participant, DisconnectReason } from 'livekit-client';
 import { CloseIcon as SharedCloseIcon } from './Icons';
 import {
-  getLiveKitToken, getIceServers, getUsers, conferenceInvite as apiConferenceInvite, conferenceLeave, Contact,
+  getUsers, conferenceInvite as apiConferenceInvite, conferenceLeave, Contact,
   getWaitingRoom, admitFromWaitingRoom, denyFromWaitingRoom, WaitingParticipant,
   muteConferenceParticipant, getMyOrgPrivileges,
   startConferenceRecording, stopConferenceRecording,
@@ -19,6 +19,9 @@ import MeetingNotesPanel from './MeetingNotesPanel';
 import './meeting.css';
 import { CaptionsOverlay, TranscriptDrawer, useLiveCaptions } from './LiveCaptions';
 import { loadMediaPrefs } from '../services/mediaPrefs';
+import {
+  connectRoomWithRetry, CancelledJoin, ConnectPhase, connectFailureMessage, isFatalJoinError, isFinalDisconnect,
+} from '../services/livekitConnect';
 
 // Group video via self-hosted LiveKit — the SFU room every group call (2+
 // people) now renders through, replacing the old mesh-WebRTC conference path
@@ -90,6 +93,14 @@ export default function GalleryView({
   const [tiles, setTiles] = useState<Record<string, Tile>>({});
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(true);
+  // Where the join is: which attempt, and whether we're between tries.
+  const [joinPhase, setJoinPhase] = useState<ConnectPhase | null>(null);
+  // Bumped to tear the room down and join again (after a drop, or Try again).
+  const [rejoinKey, setRejoinKey] = useState(0);
+  // Media dropped mid-call and LiveKit is putting it back.
+  const [reconnecting, setReconnecting] = useState(false);
+  // Set when the last failure can still be fixed by trying again.
+  const [retryable, setRetryable] = useState(false);
   const [sessionKind, setSessionKind] = useState<string | null>(isAdHocCall ? 'call' : null);
   const [sessionCallType, setSessionCallType] = useState<'voice' | 'video' | null>(null);
   // Meeting chrome (waiting room, breakouts, chat, whiteboard, recording)
@@ -242,25 +253,14 @@ export default function GalleryView({
     }
 
     setTiles({}); // stale tiles from a previous room (if switching in/out of a breakout) must not linger
+    setConnecting(true);
+    setError(null);
+    setRetryable(false);
+    setJoinPhase(null);
+    let joined = false;
 
     (async () => {
       try {
-        const creds = await getLiveKitToken(token, activeConferenceId, displayName);
-        const iceServers = await getIceServers(token);
-        if (cancelled) return;
-        const kind = creds.kind ?? (isAdHocCall ? 'call' : 'meeting');
-        setSessionKind(kind);
-        if (kind !== 'meeting') {
-          setIsHost(!!creds.is_host);
-          if (!serverMediaApplied.current && (creds.call_type === 'voice' || creds.call_type === 'video')) {
-            serverMediaApplied.current = true;
-            setSessionCallType(creds.call_type);
-            const cam = creds.call_type === 'video';
-            camOnRef.current = cam;
-            setCamOn(cam);
-          }
-        }
-
         // Devices picked in the setup room. Passed as preferences, so an
         // unplugged one falls back to the system default instead of failing.
         const prefs = loadMediaPrefs();
@@ -357,6 +357,20 @@ export default function GalleryView({
               });
             }
           })
+          // LiveKit is repairing the media path itself (ICE restart). Say so
+          // instead of freezing silently.
+          .on(RoomEvent.Reconnecting, () => { if (!cancelled) setReconnecting(true); })
+          .on(RoomEvent.SignalReconnecting, () => { if (!cancelled) setReconnecting(true); })
+          .on(RoomEvent.Reconnected, () => { if (!cancelled) setReconnecting(false); })
+          // LiveKit gave up repairing it. A network drop is not a hangup: join
+          // again in the background with a fresh token and the next ICE route.
+          .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
+            // Before the join finished, a drop is the retry ladder's business.
+            if (cancelled || !joined || isFinalDisconnect(reason)) return;
+            console.warn('[gallery] room dropped, rejoining', reason);
+            setReconnecting(true);
+            setRejoinKey(k => k + 1);
+          })
           .on(RoomEvent.DataReceived, (payload, participant) => {
             try {
               const msg = JSON.parse(new TextDecoder().decode(payload));
@@ -375,26 +389,52 @@ export default function GalleryView({
           });
 
         if (cancelled) return;
-        await room.connect(creds.url, creds.token, {
-          rtcConfig: iceServers && iceServers.length > 0 ? { iceServers } : undefined,
+        await connectRoomWithRetry({
+          room,
+          token,
+          conferenceId: activeConferenceId,
+          displayName,
+          isCancelled: () => cancelled,
+          onPhase: phase => { if (!cancelled) setJoinPhase(phase); },
+          onCreds: creds => {
+            if (cancelled) return;
+            const kind = creds.kind ?? (isAdHocCall ? 'call' : 'meeting');
+            setSessionKind(kind);
+            if (kind !== 'meeting') {
+              setIsHost(!!creds.is_host);
+              if (!serverMediaApplied.current && (creds.call_type === 'voice' || creds.call_type === 'video')) {
+                serverMediaApplied.current = true;
+                setSessionCallType(creds.call_type);
+                const cam = creds.call_type === 'video';
+                camOnRef.current = cam;
+                setCamOn(cam);
+              }
+            }
+          },
         });
         if (cancelled) { room.disconnect(); return; }
+        joined = true;
         upsertTile(room.localParticipant, true);
         for (const p of room.remoteParticipants.values()) upsertTile(p, false);
-        await room.localParticipant.setMicrophoneEnabled(micOnRef.current);
-        await room.localParticipant.setCameraEnabled(camOnRef.current);
+        // Show the room as soon as media is up; a slow camera must not hold
+        // the whole join on "Connecting…".
         setConnecting(false);
+        setReconnecting(false);
+        setJoinPhase(null);
+        await room.localParticipant.setMicrophoneEnabled(micOnRef.current).catch(e => console.warn('[gallery] mic', e));
+        await room.localParticipant.setCameraEnabled(camOnRef.current).catch(e => {
+          console.warn('[gallery] camera', e);
+          camOnRef.current = false;
+          if (!cancelled) setCamOn(false);
+        });
       } catch (err: any) {
-        if (!cancelled) {
-          const status = (err as { status?: number })?.status;
-          setError(
-            status === 404 ? 'This call has already ended.'
-              : status === 403 ? "You're not part of this call."
-              : status === 503 ? "Group video isn't set up on this server yet."
-              : userMessage(err, "Couldn't join the group video call. Check your connection and retry."),
-          );
-          setConnecting(false);
-        }
+        if (cancelled || err instanceof CancelledJoin) return;
+        console.error('[gallery] join failed', err);
+        setError(connectFailureMessage(err));
+        setRetryable(!isFatalJoinError(err));
+        setConnecting(false);
+        setReconnecting(false);
+        setJoinPhase(null);
       }
     })();
 
@@ -403,7 +443,18 @@ export default function GalleryView({
       room?.disconnect();
       roomRef.current = null;
     };
-  }, [token, activeConferenceId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, activeConferenceId, rejoinKey]);
+
+  // A join that failed for network reasons keeps trying in the background,
+  // and at once when the computer comes back online.
+  useEffect(() => {
+    if (!error || !retryable) return;
+    const retry = () => setRejoinKey(k => k + 1);
+    const t = window.setTimeout(retry, 8000);
+    window.addEventListener('online', retry);
+    return () => { window.clearTimeout(t); window.removeEventListener('online', retry); };
+  }, [error, retryable]);
 
   // Host-only in practice — the backend 403s admit/deny for non-hosts, so this
   // just silently finds nothing to show for a guest. Refreshes on load and on
@@ -986,14 +1037,21 @@ export default function GalleryView({
         </div>
       )}
 
-      {connecting && (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '0.9rem' }}>
-          Connecting…
+      {connecting && <JoinLoader phase={joinPhase} rejoining={reconnecting} />}
+      {error && (
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20, textAlign: 'center' }}>
+          <div style={{ color: '#fca5a5', fontSize: '0.92rem', maxWidth: 420, lineHeight: 1.5 }}>{error}</div>
+          {retryable && (
+            <button
+              onClick={() => setRejoinKey(k => k + 1)}
+              style={{ background: '#fff', color: '#111', border: 'none', borderRadius: 999, padding: '9px 22px', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+            >Try again</button>
+          )}
         </div>
       )}
-      {error && (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444', fontSize: '0.9rem', padding: 20, textAlign: 'center' }}>
-          {error}
+      {reconnecting && !connecting && !error && (
+        <div className="meeting-reconnect-banner" role="status">
+          <span className="meeting-spinner meeting-spinner-sm" /> Reconnecting…
         </div>
       )}
 
@@ -1352,6 +1410,24 @@ export default function GalleryView({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// The "Connecting…" screen. Says what's happening when the first route
+// doesn't work, so a slow join reads as progress, not a hang.
+function JoinLoader({ phase, rejoining }: { phase: ConnectPhase | null; rejoining: boolean }) {
+  const attempt = phase?.attempt ?? 1;
+  const title = rejoining ? 'Reconnecting…' : 'Connecting…';
+  const detail =
+    !phase || attempt <= 1 ? (rejoining ? 'Your connection dropped. Getting you back in.' : 'Setting up audio and video')
+      : phase.state === 'waiting' ? 'Trying another route…'
+      : `Trying another route (${attempt} of ${phase.maxAttempts})`;
+  return (
+    <div className="meeting-join-loader" role="status" aria-live="polite">
+      <span className="meeting-spinner" />
+      <div style={{ fontSize: '0.98rem', fontWeight: 700, color: '#fff' }}>{title}</div>
+      <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.6)' }}>{detail}</div>
     </div>
   );
 }

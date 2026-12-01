@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Room, RoomEvent, Track, Participant, RemoteTrackPublication } from 'livekit-client';
-import { getLiveKitToken, getIceServers, conferenceLeave } from '../services/api';
+import { Room, RoomEvent, Track, Participant, RemoteTrackPublication, DisconnectReason } from 'livekit-client';
+import { conferenceLeave } from '../services/api';
+import { connectRoomWithRetry, CancelledJoin, connectFailureMessage, isFinalDisconnect } from '../services/livekitConnect';
 import { presenceService } from '../services/presence';
-import { userMessage } from '../services/errors';
 
 // WhatsApp-style group call — deliberately NOT the meeting UI (GalleryView):
 // no recording, breakout rooms, whiteboard, reactions, waiting room or
@@ -125,6 +125,11 @@ export default function GroupCallView({ token, myUsername, info, onEnd }: {
   const [error, setError] = useState<string | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(info.call_type === 'video');
+  // Current mic/camera for a background rejoin, which runs outside render.
+  const micOnRef = useRef(true);
+  const camOnRef = useRef(info.call_type === 'video');
+  useEffect(() => { micOnRef.current = micOn; }, [micOn]);
+  useEffect(() => { camOnRef.current = camOn; }, [camOn]);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const everHadOthersRef = useRef(false);
@@ -193,11 +198,17 @@ export default function GroupCallView({ token, myUsername, info, onEnd }: {
       bump();
     };
 
-    let reconnecting = false;
-    let saved: { url: string; token: string; iceServers: RTCIceServer[] } | null = null;
-    const connectOpts = () => (
-      saved && saved.iceServers.length > 0 ? { rtcConfig: { iceServers: saved.iceServers } } : undefined
-    );
+    let joined = false;
+    let rejoining = false;
+
+    // Joins (or rejoins) through the retry ladder in livekitConnect.
+    const join = () => connectRoomWithRetry({
+      room,
+      token,
+      conferenceId: info.conference_id,
+      displayName: myUsername,
+      isCancelled: () => cancelled || endedRef.current,
+    });
 
     room
       .on(RoomEvent.ParticipantConnected, othersChanged)
@@ -209,31 +220,34 @@ export default function GroupCallView({ token, myUsername, info, onEnd }: {
       .on(RoomEvent.LocalTrackPublished, bump)
       .on(RoomEvent.LocalTrackUnpublished, bump)
       .on(RoomEvent.ActiveSpeakersChanged, sp => setSpeaking(new Set(sp.map(p => p.identity))))
-      .on(RoomEvent.Disconnected, () => {
+      .on(RoomEvent.Reconnecting, () => { if (!endedRef.current) setError('Reconnecting…'); })
+      .on(RoomEvent.Reconnected, () => { if (!endedRef.current) setError(null); })
+      .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
         // A socket drop is not a hangup. Leaving here used to end the call
         // for everyone still on it, which turning a camera on did by itself.
-        if (endedRef.current || cancelled || !saved) return;
-        if (reconnecting) { finish('Disconnected'); return; }
-        reconnecting = true;
+        if (endedRef.current || cancelled || !joined || rejoining) return;
+        if (isFinalDisconnect(reason) && reason !== DisconnectReason.CLIENT_INITIATED) { finish('Call ended'); return; }
+        if (reason === DisconnectReason.CLIENT_INITIATED) return;
+        rejoining = true;
         setError('Reconnecting…');
-        room.connect(saved.url, saved.token, connectOpts()).then(() => {
-          reconnecting = false;
-          if (!endedRef.current) setError(null);
-        }).catch(() => { if (!endedRef.current) finish('Disconnected'); });
+        join().then(async () => {
+          rejoining = false;
+          if (endedRef.current) return;
+          setError(null);
+          await room.localParticipant.setMicrophoneEnabled(micOnRef.current).catch(() => {});
+          if (camOnRef.current) await room.localParticipant.setCameraEnabled(true).catch(() => {});
+          othersChanged();
+        }).catch(err => {
+          rejoining = false;
+          if (!endedRef.current && !(err instanceof CancelledJoin)) finish('Disconnected');
+        });
       });
 
     (async () => {
-      let lastErr: unknown = null;
-      for (let attempt = 0; attempt < 4 && !cancelled; attempt++) {
-        try {
-          const [{ url, token: lkToken }, iceServers] = await Promise.all([
-            getLiveKitToken(token, info.conference_id, myUsername),
-            getIceServers(token),
-          ]);
-          if (cancelled) return;
-          saved = { url, token: lkToken, iceServers: iceServers || [] };
-          await room.connect(url, lkToken, connectOpts());
+      try {
+          await join();
           if (cancelled) { room.disconnect(); return; }
+          joined = true;
           await room.localParticipant.setMicrophoneEnabled(true).catch(() => {});
           if (info.call_type === 'video') {
             const camOk = await room.localParticipant.setCameraEnabled(true).then(() => true).catch(() => false);
@@ -250,16 +264,9 @@ export default function GroupCallView({ token, myUsername, info, onEnd }: {
           });
           if (room.remoteParticipants.size === 0) setStatus('ringing');
           othersChanged();
-          lastErr = null;
-          break;
-        } catch (err) {
-          lastErr = err;
-          try { room.disconnect(); } catch { /* not connected yet */ }
-          if (attempt < 3 && !cancelled) await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
-        }
-      }
-      if (lastErr && !cancelled) {
-        setError(userMessage(lastErr, "Couldn't connect to the call. Check your connection and retry."));
+      } catch (err) {
+        if (cancelled || err instanceof CancelledJoin) return;
+        setError(connectFailureMessage(err));
         setStatus('ended');
       }
     })();
