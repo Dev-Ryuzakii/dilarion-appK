@@ -26,6 +26,7 @@ import com.dilarion.app.data.model.OrgMembership
 import com.dilarion.app.data.model.OrgRef
 import com.dilarion.app.data.org.GuestInviteLinks
 import com.dilarion.app.data.org.OrgContext
+import com.dilarion.app.ui.components.MutualsRow
 import com.dilarion.app.security.SessionManager
 import com.dilarion.app.services.PresenceService
 import com.dilarion.app.ui.theme.*
@@ -51,7 +52,8 @@ data class OrgSwitcherState(
 sealed interface InviteDialogState {
     data object Closed : InviteDialogState
     data class Entering(val link: String = "", val error: String? = null, val busy: Boolean = false) : InviteDialogState
-    data class Previewing(val token: String, val preview: GuestInvitePreview, val error: String? = null, val busy: Boolean = false) : InviteDialogState
+    data class Previewing(val token: String, val preview: GuestInvitePreview, val error: String? = null, val busy: Boolean = false,
+                          /** For the faces of the people you know there. */ val authToken: String? = null) : InviteDialogState
     data class Joined(val org: OrgRef) : InviteDialogState
 }
 
@@ -159,7 +161,7 @@ class OrgGuestViewModel @Inject constructor(
             val r = res.getOrNull()
             val body = r?.body()
             _invite.value = if (r != null && r.isSuccessful && body != null) {
-                InviteDialogState.Previewing(token, body)
+                InviteDialogState.Previewing(token, body, authToken = b.removePrefix("Bearer "))
             } else {
                 InviteDialogState.Entering(link, r?.errorBody().parseErrorDetail(
                     res.exceptionOrNull()?.toUserMessage("This invite link is invalid.") ?: "This invite link is invalid."))
@@ -312,6 +314,8 @@ fun GuestInviteDialog(
                 title = { Text("Join ${p.organization.name ?: "this organization"} as a guest?") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        p.memberCount?.let { Text("$it member${if (it == 1) "" else "s"}", fontSize = 13.sp, color = TextSecondary) }
+                        MutualsRow(p.mutuals, p.mutualCount, state.authToken)
                         p.label?.let { Text(it, fontWeight = FontWeight.SemiBold) }
                         Text("You will be able to:", fontSize = 14.sp, color = TextSecondary)
                         can.forEach { Text("• $it", fontSize = 14.sp) }

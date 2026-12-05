@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { BASE } from '../services/api';
 import type { AppLink } from '../services/appLinks';
 import { appSchemeUrl, androidIntentUrl, DOWNLOAD_PAGE_URL } from '../services/appLinks';
 
@@ -25,11 +26,24 @@ const btn: React.CSSProperties = {
 export default function OpenInAppPage({ link, onContinue }: { link: AppLink; onContinue: () => void }) {
   const platform = useMemo(detectPlatform, []);
   const [tried, setTried] = useState(false);
+  // Guest invites: the organization's name and size, before sign-in.
+  const [org, setOrg] = useState<{ name: string; members: number } | null>(null);
+  useEffect(() => {
+    if (link.kind !== 'guest-invite') return;
+    let live = true;
+    fetch(`${BASE}/guest-invites/${encodeURIComponent(link.value)}/public`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (live && d?.organization?.name) setOrg({ name: d.organization.name, members: Number(d.member_count) || 0 }); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [link]);
 
   const title = link.kind === 'guest-invite'
-    ? "You've been invited to join an organization on Dilarion"
+    ? (org ? `${org.name} invited you to join on Dilarion` : "You've been invited to join an organization on Dilarion")
     : "You've been invited to a meeting on Dilarion";
-  const detail = link.kind === 'meet' ? `Meeting code ${link.value}` : null;
+  const detail = link.kind === 'meet'
+    ? `Meeting code ${link.value}`
+    : org ? `${org.members} member${org.members === 1 ? '' : 's'}` : null;
 
   const openApp = () => {
     setTried(true);

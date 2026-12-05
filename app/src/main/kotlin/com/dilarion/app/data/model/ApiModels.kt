@@ -485,6 +485,8 @@ data class GroupInvitePreview(
     @SerializedName("member_count") val memberCount: Int = 0,
     @SerializedName("disappear_after_hours") val disappearAfterHours: Int? = null,
     @SerializedName("already_member") val alreadyMember: Boolean = false,
+    @SerializedName("mutual_count") val mutualCount: Int = 0,
+    val mutuals: List<MutualPerson> = emptyList(),
 )
 
 data class GroupCallStartRequest(@SerializedName("call_type") val callType: String)
