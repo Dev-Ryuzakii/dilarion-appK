@@ -109,6 +109,8 @@ class TasksViewModel @Inject constructor(
         assigneeUsernames: List<String>,
         breakoutGroups: List<TaskBreakoutGroupCreate>,
         recurrence: String?,
+        due: java.time.LocalDateTime? = null,
+        priority: String = "normal",
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
@@ -122,6 +124,8 @@ class TasksViewModel @Inject constructor(
                 isBreakout = isBreakout,
                 breakoutGroups = if (isBreakout) breakoutGroups.filter { it.usernames.isNotEmpty() } else null,
                 recurrence = recurrence,
+                dueAt = due?.let(::localToServerTime),
+                priority = priority,
             )
             runCatching { apiService.createTask(bearer, req) }
                 .onSuccess { resp ->
@@ -169,6 +173,40 @@ class TasksViewModel @Inject constructor(
                     }
                 }
                 .onFailure { e -> _uiState.value = _uiState.value.copy(error = e.toUserMessage("Couldn't add those people. Please try again.")) }
+            _uiState.value = _uiState.value.copy(busy = false)
+        }
+    }
+
+    /** Edit title, description, deadline and priority. */
+    fun updateTask(taskId: Int, title: String, description: String, due: java.time.LocalDateTime?, priority: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val bearer = bearer() ?: return@launch
+            _uiState.value = _uiState.value.copy(busy = true, error = null)
+            val req = com.dilarion.app.data.model.TaskUpdateRequest(
+                title = title.trim(), description = description.trim(),
+                dueAt = due?.let(::localToServerTime), clearDueAt = due == null, priority = priority,
+            )
+            runCatching { apiService.updateTask(bearer, taskId, req) }
+                .onSuccess { resp ->
+                    if (resp.isSuccessful) { loadTasks(); onDone() }
+                    else _uiState.value = _uiState.value.copy(error = resp.errorBody().parseErrorDetail("Couldn't save the task. Please try again."))
+                }
+                .onFailure { e -> _uiState.value = _uiState.value.copy(error = e.toUserMessage("Couldn't save the task. Please try again.")) }
+            _uiState.value = _uiState.value.copy(busy = false)
+        }
+    }
+
+    /** Take someone off a task. */
+    fun removeAssignee(taskId: Int, username: String) {
+        viewModelScope.launch {
+            val bearer = bearer() ?: return@launch
+            _uiState.value = _uiState.value.copy(busy = true, error = null)
+            runCatching { apiService.removeTaskAssignee(bearer, taskId, username) }
+                .onSuccess { resp ->
+                    if (resp.isSuccessful) loadTasks()
+                    else _uiState.value = _uiState.value.copy(error = resp.errorBody().parseErrorDetail("Couldn't remove that person. Please try again."))
+                }
+                .onFailure { e -> _uiState.value = _uiState.value.copy(error = e.toUserMessage("Couldn't remove that person. Please try again.")) }
             _uiState.value = _uiState.value.copy(busy = false)
         }
     }

@@ -3,6 +3,7 @@ import {
   TaskItem, TaskCreatePayload, Group, Contact,
   createTask, listTasks, updateTaskStatus, updateMyTaskStatus, submitMyReport, compileTask, getUsers,
   addTaskAssignees, deleteTask, getReportHistory, TaskReportRevision, downloadTaskReportDocx,
+  updateTask, removeTaskAssignee, TASK_PRIORITIES, TaskPriority,
 } from '../services/api';
 import { saveBlob } from '../services/platform';
 import { userMessage } from '../services/errors';
@@ -13,11 +14,27 @@ const STATUS_COLORS: Record<string, string> = {
   open: '#9ca3af', in_progress: '#0891b2', completed: '#16a34a', cancelled: '#d83428',
 };
 
-export default function TasksPanel({ token, myUsername, groups }: { token: string; myUsername: string; groups: Group[] }) {
+function PriorityBadge({ priority }: { priority?: TaskPriority }) {
+  const p = TASK_PRIORITIES.find(x => x.value === (priority || 'normal'));
+  if (!p || p.value === 'normal') return null;
+  return (
+    <span style={{ fontSize: '0.62rem', fontWeight: 700, color: p.color, border: `1px solid ${p.color}`, borderRadius: 999, padding: '1px 8px', flexShrink: 0 }}>{p.label}</span>
+  );
+}
+
+/** "2026-12-05T14:30:00" (UTC from the server) as a datetime-local value in local time. */
+function toLocalInput(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function TasksPanel({ token, myUsername, groups, initialTaskId }: { token: string; myUsername: string; groups: Group[]; initialTaskId?: number | null }) {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<StatusFilter>('all');
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialTaskId ?? null);
   const [showCreate, setShowCreate] = useState(false);
 
   function reload() {
@@ -113,6 +130,7 @@ export default function TasksPanel({ token, myUsername, groups }: { token: strin
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontWeight: 700, fontSize: '0.88rem', color: done ? 'var(--text-muted)' : 'var(--text-primary)', textDecoration: done ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{t.title}</span>
+                      <PriorityBadge priority={t.priority} />
                       {t.is_breakout && <span style={{ fontSize: '0.62rem', fontWeight: 700, background: 'rgba(124,58,237,0.10)', color: '#7c3aed', borderRadius: 999, padding: '2px 8px', flexShrink: 0 }}>Teams</span>}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
@@ -242,6 +260,20 @@ function TaskDetail({ task, myUsername, token, onChanged }: { task: TaskItem; my
   const [highlightSection, setHighlightSection] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Edit control
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(task.title);
+  const [editDescription, setEditDescription] = useState(task.description || '');
+  const [editDue, setEditDue] = useState(toLocalInput(task.due_at));
+  const [editPriority, setEditPriority] = useState<TaskPriority>(task.priority || 'normal');
+  useEffect(() => {
+    setEditTitle(task.title);
+    setEditDescription(task.description || '');
+    setEditDue(toLocalInput(task.due_at));
+    setEditPriority(task.priority || 'normal');
+  }, [task.task_id, task.title, task.description, task.due_at, task.priority]);
+  useEffect(() => { setEditing(false); }, [task.task_id]);
+
   // Add-people control
   const [showAdd, setShowAdd] = useState(false);
   const [allUsers, setAllUsers] = useState<Contact[]>([]);
@@ -314,6 +346,42 @@ function TaskDetail({ task, myUsername, token, onChanged }: { task: TaskItem; my
       onChanged();
     } catch (err: any) {
       setError(userMessage(err, "Couldn't add those people. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveEdit() {
+    if (!editTitle.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateTask(token, task.task_id, {
+        title: editTitle.trim(),
+        description: editDescription.trim(),
+        priority: editPriority,
+        ...(editDue ? { due_at: new Date(editDue).toISOString() } : { clear_due_at: true }),
+      });
+      setEditing(false);
+      setNotice('Task updated.');
+      onChanged();
+    } catch (err: any) {
+      setError(userMessage(err, "Couldn't save the task. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemovePerson(username: string) {
+    if (!window.confirm(`Remove ${username} from "${task.title}"? Their report for this task is removed too.`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await removeTaskAssignee(token, task.task_id, username);
+      setNotice(`${username} removed.`);
+      onChanged();
+    } catch (err: any) {
+      setError(userMessage(err, "Couldn't remove that person. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -413,9 +481,18 @@ function TaskDetail({ task, myUsername, token, onChanged }: { task: TaskItem; my
     <div style={{ maxWidth: 600 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
         <h3 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)', flex: 1 }}>{task.title}</h3>
+        <PriorityBadge priority={task.priority} />
         <span style={{ fontSize: '0.7rem', background: STATUS_COLORS[task.status], color: '#fff', borderRadius: 999, padding: '3px 10px', fontWeight: 700, textTransform: 'capitalize' }}>
           {task.status.replace('_', ' ')}
         </span>
+        <button
+          onClick={() => { setEditing(e => !e); setError(null); }}
+          disabled={busy}
+          title="Edit task"
+          style={{ background: editing ? 'var(--item-active-bg)' : 'transparent', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: 999, padding: '5px 12px', fontSize: '0.74rem', fontWeight: 700, cursor: busy ? 'wait' : 'pointer', fontFamily: 'inherit' }}
+        >
+          Edit
+        </button>
         <button
           onClick={handleDelete}
           disabled={busy}
@@ -430,6 +507,42 @@ function TaskDetail({ task, myUsername, token, onChanged }: { task: TaskItem; my
         {task.due_at && ` · due ${new Date(task.due_at).toLocaleString()}`}
         {task.recurrence && ` · repeats ${task.recurrence}`}
       </div>
+      {editing && (
+        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: 10, padding: 12, marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input value={editTitle} onChange={e => setEditTitle(e.target.value)} placeholder="Title" style={inputStyle} />
+          <textarea value={editDescription} onChange={e => setEditDescription(e.target.value)} placeholder="Description (optional)" rows={3} style={{ ...inputStyle, resize: 'vertical', fontFamily: 'inherit' }} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <label style={{ flex: 1, fontSize: '0.72rem', color: 'var(--text-muted)' }}>Deadline
+              <input type="datetime-local" value={editDue} onChange={e => setEditDue(e.target.value)} style={{ ...inputStyle, marginTop: 4 }} />
+            </label>
+            <label style={{ width: 140, fontSize: '0.72rem', color: 'var(--text-muted)' }}>Priority
+              <select value={editPriority} onChange={e => setEditPriority(e.target.value as TaskPriority)} style={{ ...inputStyle, marginTop: 4 }}>
+                {TASK_PRIORITIES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+              </select>
+            </label>
+          </div>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 4 }}>People on this task</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {[...existing].map(u => (
+              <span key={u} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: 999, padding: '3px 6px 3px 10px', fontSize: '0.76rem', color: 'var(--text-primary)' }}>
+                {u}
+                <button
+                  type="button"
+                  onClick={() => handleRemovePerson(u)}
+                  disabled={busy}
+                  title={`Remove ${u} from this task`}
+                  style={{ background: 'transparent', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: '0.8rem', padding: '0 2px' }}
+                >✕</button>
+              </span>
+            ))}
+            {existing.size === 0 && <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Nobody yet. Use Add people below.</span>}
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
+            <button type="button" onClick={() => setEditing(false)} style={{ background: 'transparent', color: 'var(--text-muted)', border: '1px solid var(--border-color)', borderRadius: 8, padding: '6px 12px', fontSize: '0.78rem', cursor: 'pointer' }}>Cancel</button>
+            <button type="button" onClick={handleSaveEdit} disabled={busy || !editTitle.trim()} style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 14px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>{busy ? 'Saving…' : 'Save changes'}</button>
+          </div>
+        </div>
+      )}
       {task.description && (
         <p style={{ fontSize: '0.85rem', color: 'var(--text-primary)', lineHeight: 1.5, marginBottom: 16 }}>{task.description}</p>
       )}
@@ -494,22 +607,15 @@ function TaskDetail({ task, myUsername, token, onChanged }: { task: TaskItem; my
                 )}
               </div>
             )}
-            <div style={{ maxHeight: 160, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2, marginBottom: 8 }}>
-              {allUsers.filter(u => !existing.has(u.username)).map(u => {
-                const checked = toAdd.includes(u.username);
-                return (
-                  <label key={u.username} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--text-primary)', padding: '3px 2px', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => setToAdd(prev => checked ? prev.filter(x => x !== u.username) : [...prev, u.username])}
-                    />
-                    {u.username}
-                  </label>
-                );
-              })}
-              {allUsers.filter(u => !existing.has(u.username)).length === 0 && (
+            <div style={{ marginBottom: 8 }}>
+              {allUsers.filter(u => !existing.has(u.username)).length === 0 ? (
                 <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Everyone's already on this task.</span>
+              ) : (
+                <UserSearchPicker
+                  users={allUsers.filter(u => !existing.has(u.username))}
+                  selected={toAdd}
+                  onToggle={u => setToAdd(prev => prev.includes(u) ? prev.filter(x => x !== u) : [...prev, u])}
+                />
               )}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -755,6 +861,7 @@ function CreateTaskModal({ token, myUsername, groups, onClose, onCreated }: { to
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [dueAt, setDueAt] = useState('');
+  const [priority, setPriority] = useState<TaskPriority>('normal');
   const [groupId, setGroupId] = useState<number | ''>('');
   const [recurrence, setRecurrence] = useState<'' | 'daily' | 'weekly' | 'monthly'>('');
   const [isBreakout, setIsBreakout] = useState(false);
@@ -788,6 +895,7 @@ function CreateTaskModal({ token, myUsername, groups, onClose, onCreated }: { to
         title: title.trim(),
         description: description.trim() || undefined,
         due_at: dueAt ? new Date(dueAt).toISOString() : undefined,
+        priority,
         group_id: groupId === '' ? undefined : groupId,
         recurrence: recurrence || undefined,
         is_breakout: isBreakout,
@@ -827,7 +935,16 @@ function CreateTaskModal({ token, myUsername, groups, onClose, onCreated }: { to
 
         <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Title" required autoFocus style={inputStyle} />
         <textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Description (optional)" rows={3} style={{ ...inputStyle, resize: 'vertical', fontFamily: 'inherit' }} />
-        <input type="datetime-local" value={dueAt} onChange={e => setDueAt(e.target.value)} style={inputStyle} />
+        <div style={{ display: 'flex', gap: 8 }}>
+          <label style={{ flex: 1, fontSize: '0.72rem', color: 'var(--text-muted)' }}>Deadline
+            <input type="datetime-local" value={dueAt} onChange={e => setDueAt(e.target.value)} style={{ ...inputStyle, marginTop: 4 }} />
+          </label>
+          <label style={{ width: 130, fontSize: '0.72rem', color: 'var(--text-muted)' }}>Priority
+            <select value={priority} onChange={e => setPriority(e.target.value as TaskPriority)} style={{ ...inputStyle, marginTop: 4 }}>
+              {TASK_PRIORITIES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </label>
+        </div>
 
         <select value={recurrence} onChange={e => setRecurrence(e.target.value as any)} style={inputStyle}>
           <option value="">No repeat</option>

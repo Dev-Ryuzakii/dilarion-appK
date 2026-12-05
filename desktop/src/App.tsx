@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
-import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { isTauri } from './services/platform';
 import LoginScreen, { View as LoginView } from './screens/LoginScreen';
 import LinkDeviceScreen from './screens/LinkDeviceScreen';
 import HomeScreen from './screens/HomeScreen';
 import SetupWizard from './screens/SetupWizard';
-import IdleLockScreen from './components/IdleLockScreen';
 import { ensureDeviceRegistered } from './services/keys';
 import { logoutSession } from './services/api';
-import { getLockedUser, isIdleExpired, markActive, setLockedUser } from './services/idleLock';
 import UpdateRequiredScreen from './components/UpdateRequiredScreen';
 import { checkForUpdate, type AvailableUpdate } from './services/updater';
 import { initOrgContext, onActiveOrgChange, setActiveOrg } from './services/orgContext';
@@ -51,19 +47,19 @@ function saveSession(token: string, username: string) {
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
 }
 
-// App reopened after sitting idle past the timeout: treat it exactly like
-// an in-app idle logout before anything renders.
-function initialSession(): { token: string; username: string } | null {
-  const s = loadSession();
-  if (s && isIdleExpired()) {
-    sessionStorage.removeItem(SESSION_KEY);
-    setLockedUser(s.username);
-    return null;
-  }
-  return s;
+// Idle auto-logout was removed. Forget what older releases stored for it so
+// nobody stays on the old lock screen.
+function clearOldIdleLock() {
+  try {
+    localStorage.removeItem('dilarion_last_active');
+    localStorage.removeItem('dilarion_idle_locked_user');
+  } catch { /* storage off */ }
 }
 
-const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'focus'] as const;
+function initialSession(): { token: string; username: string } | null {
+  clearOldIdleLock();
+  return loadSession();
+}
 
 export default function App() {
   const [session, setSession] = useState<{ token: string; username: string } | null>(initialSession);
@@ -73,7 +69,6 @@ export default function App() {
   useEffect(() => {
     if (session) setActiveOrgState(initOrgContext(session.username));
   }, [session?.username]);
-  const [lockedUser, setLockedUserState] = useState<string | null>(() => (session ? null : getLockedUser()));
   // Set when the server retires the token out from under us, so the sign-in
   // screen can say why instead of the app silently emptying itself.
   const [sessionEndedNotice, setSessionEndedNotice] = useState<string | null>(() => takeInvalidReason());
@@ -98,7 +93,6 @@ export default function App() {
       if (!session) return; // Nothing of ours to drop - leave the reason cleared.
       clearStoredSession();
       setSessionEndedNotice(reason);
-      setLockedUserState(null);
       setStartView('login');
       setUsePassword(true);
       setSession(null);
@@ -110,54 +104,12 @@ export default function App() {
     return () => window.removeEventListener(SESSION_INVALID_EVENT, onInvalid);
   }, [session]);
 
-  // ── Idle auto-logout ─────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!session) return;
-    markActive();
-    let lastWrite = Date.now();
-    const onActivity = () => {
-      const now = Date.now();
-      // Throttle storage writes; precision of a few seconds is plenty.
-      if (now - lastWrite > 5000) { lastWrite = now; markActive(now); }
-    };
-    ACTIVITY_EVENTS.forEach(ev => window.addEventListener(ev, onActivity, { passive: true }));
-
-    const check = setInterval(async () => {
-      // Media playing in this window (voice note, video) or an open call
-      // window counts as activity — never log someone out mid-call.
-      const mediaPlaying = Array.from(document.querySelectorAll('video, audio'))
-        .some(el => !(el as HTMLMediaElement).paused);
-      const callOpen = isTauri()
-        ? await WebviewWindow.getByLabel('call').then(w => !!w).catch(() => false)
-        : !!document.querySelector('[data-in-page-call]');
-      if (mediaPlaying || callOpen) { markActive(); return; }
-      if (isIdleExpired()) lockForIdle();
-    }, 15_000);
-
-    return () => {
-      ACTIVITY_EVENTS.forEach(ev => window.removeEventListener(ev, onActivity));
-      clearInterval(check);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
-
-  function lockForIdle() {
-    if (!session) return;
-    clearStoredSession();
-    setLockedUser(session.username);
-    setLockedUserState(session.username);
-    setSession(null);
-  }
-
   function handleLogin(t: string, u: string) {
     saveSession(t, u);
     // Make sure this desktop has its own device key registered so others can
     // encrypt to it and it can find its own entry when decrypting.
     ensureDeviceRegistered(t, u).catch(() => {});
-    markActive();
     setSessionEndedNotice(null);
-    setLockedUser(null);
-    setLockedUserState(null);
     setSession({ token: t, username: u });
     setUsePassword(false);
   }
@@ -166,8 +118,6 @@ export default function App() {
     setActiveOrg(null);
     if (session) logoutSession(session.token);
     clearStoredSession();
-    setLockedUser(null);
-    setLockedUserState(null);
     setSession(null);
   }
 
@@ -181,15 +131,6 @@ export default function App() {
             every list reloads for the organization now on screen. */}
         <HomeScreen key={`org-${activeOrg ?? 'home'}`} token={session.token} username={session.username} onLogout={handleLogout} />
       </SetupWizard>
-    );
-  }
-  if (lockedUser) {
-    return (
-      <IdleLockScreen
-        username={lockedUser}
-        onUnlocked={handleLogin}
-        onSwitchAccount={() => { setLockedUser(null); setLockedUserState(null); }}
-      />
     );
   }
   if (usePassword) {

@@ -206,8 +206,8 @@ fun TasksScreen(viewModel: TasksViewModel = hiltViewModel()) {
             groups = uiState.groups,
             busy = uiState.busy,
             error = uiState.createError,
-            onCreate = { title, desc, groupId, isBreakout, assignees, breakoutGroups, recurrence ->
-                viewModel.createTask(title, desc, groupId, isBreakout, assignees, breakoutGroups, recurrence)
+            onCreate = { title, desc, groupId, isBreakout, assignees, breakoutGroups, recurrence, due, priority ->
+                viewModel.createTask(title, desc, groupId, isBreakout, assignees, breakoutGroups, recurrence, due, priority)
             },
             onDismiss = { viewModel.closeCreate() },
         )
@@ -228,6 +228,8 @@ fun TasksScreen(viewModel: TasksViewModel = hiltViewModel()) {
                 onSubmitMyReport = { text -> viewModel.submitMyReport(task.taskId, text) },
                 onAddPeople = { usernames, groupName -> viewModel.addAssignees(task.taskId, usernames, groupName) },
                 onDelete = { viewModel.deleteTask(task.taskId) },
+                onEditSave = { title, desc, due, priority, done -> viewModel.updateTask(task.taskId, title, desc, due, priority, done) },
+                onRemovePerson = { u -> viewModel.removeAssignee(task.taskId, u) },
                 onCompile = { viewModel.compileTask(task.taskId) },
                 onExport = { viewModel.exportReport(task) },
                 onDismiss = { viewModel.selectTask(null) },
@@ -242,9 +244,7 @@ private val AVATAR_TINTS = listOf(
 
 private fun tintFor(name: String) = AVATAR_TINTS[(name.hashCode() and 0x7fffffff) % AVATAR_TINTS.size]
 
-private fun dueDate(raw: String?): java.time.LocalDate? = try {
-    raw?.take(10)?.let(java.time.LocalDate::parse)
-} catch (e: Exception) { null }
+private fun dueDate(raw: String?): java.time.LocalDate? = serverTimeToLocal(raw)?.toLocalDate()
 
 @Composable
 private fun TaskRow(task: TaskItem, currentUsername: String, onClick: () -> Unit) {
@@ -283,6 +283,10 @@ private fun TaskRow(task: TaskItem, currentUsername: String, onClick: () -> Unit
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Chip(task.status.replace("_", " ").replaceFirstChar { it.uppercase() }, statusColor)
+                if ((task.priority ?: "normal") != "normal") {
+                    val (_, label, color) = priorityOf(task.priority)
+                    Spacer(Modifier.width(6.dp)); Chip(label, color)
+                }
                 if (task.isBreakout) { Spacer(Modifier.width(6.dp)); Chip("Teams", Color(0xFF7C3AED)) }
                 if (due != null) {
                     Spacer(Modifier.width(6.dp))

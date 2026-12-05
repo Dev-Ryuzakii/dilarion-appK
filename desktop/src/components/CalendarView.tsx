@@ -17,7 +17,7 @@ async function openExternal(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 import {
-  getMeetingCalendar, CalendarOccurrence, PersonalPlan, GoogleCalendarEvent,
+  getMeetingCalendar, CalendarOccurrence, PersonalPlan, GoogleCalendarEvent, CalendarTask, TASK_PRIORITIES,
   createPersonalPlan, deletePersonalPlan,
   getGoogleCalendarStatus, getGoogleCalendarAuthorizeUrl, unlinkGoogleCalendar, GoogleCalendarStatus,
 } from '../services/api';
@@ -40,19 +40,24 @@ function toLocalInputValue(d: Date): string {
 type DayItem =
   | { kind: 'meeting'; key: string; start: string; data: CalendarOccurrence }
   | { kind: 'plan'; key: string; start: string; data: PersonalPlan }
-  | { kind: 'google'; key: string; start: string; data: GoogleCalendarEvent };
+  | { kind: 'google'; key: string; start: string; data: GoogleCalendarEvent }
+  | { kind: 'task'; key: string; start: string; data: CalendarTask };
 
 export default function CalendarView({
   token,
   onJoinMeeting,
+  onOpenTask,
 }: {
   token: string;
   onJoinMeeting: (occ: CalendarOccurrence) => void;
+  /** Open a task from its deadline on the calendar. */
+  onOpenTask?: (taskId: number) => void;
 }) {
   const [cursor, setCursor] = useState(new Date());
   const [occurrences, setOccurrences] = useState<CalendarOccurrence[]>([]);
   const [plans, setPlans] = useState<PersonalPlan[]>([]);
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
+  const [tasks, setTasks] = useState<CalendarTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState<Date>(new Date());
   const [reloadTick, setReloadTick] = useState(0);
@@ -82,8 +87,9 @@ export default function CalendarView({
         setOccurrences(feed.occurrences);
         setPlans(feed.plans);
         setGoogleEvents(feed.google_events);
+        setTasks(feed.tasks);
       })
-      .catch(() => { setOccurrences([]); setPlans([]); setGoogleEvents([]); })
+      .catch(() => { setOccurrences([]); setPlans([]); setGoogleEvents([]); setTasks([]); })
       .finally(() => setLoading(false));
   }, [token, monthStart.getTime(), reloadTick]);
 
@@ -114,8 +120,11 @@ export default function CalendarView({
     for (const ev of googleEvents) {
       push(new Date(ev.occurrence_start).toDateString(), { kind: 'google', key: `g-${ev.google_event_id}`, start: ev.occurrence_start, data: ev });
     }
+    for (const t of tasks) {
+      push(new Date(t.due_at).toDateString(), { kind: 'task', key: `t-${t.task_id}`, start: t.due_at, data: t });
+    }
     return map;
-  }, [occurrences, plans, googleEvents]);
+  }, [occurrences, plans, googleEvents, tasks]);
 
   const selectedItems = (itemsByDay.get(selectedDay.toDateString()) ?? []).sort((a, b) => a.start.localeCompare(b.start));
   const today = new Date();
@@ -172,8 +181,8 @@ export default function CalendarView({
     }
   }
 
-  const kindColor = (k: string) => (k === 'meeting' ? 'var(--accent)' : k === 'plan' ? '#7c3aed' : '#0891b2');
-  const kindSoft = (k: string) => (k === 'meeting' ? 'rgba(216,52,40,0.10)' : k === 'plan' ? 'rgba(124,58,237,0.10)' : 'rgba(8,145,178,0.10)');
+  const kindColor = (k: string) => (k === 'meeting' ? 'var(--accent)' : k === 'plan' ? '#7c3aed' : k === 'task' ? '#15803d' : '#0891b2');
+  const kindSoft = (k: string) => (k === 'meeting' ? 'rgba(216,52,40,0.10)' : k === 'plan' ? 'rgba(124,58,237,0.10)' : k === 'task' ? 'rgba(21,128,61,0.10)' : 'rgba(8,145,178,0.10)');
   const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const openNewPlan = () => { setPlanStart(toLocalInputValue(selectedDay)); setShowNewPlan(true); setPlanError(null); };
 
@@ -270,7 +279,7 @@ export default function CalendarView({
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 10, fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-          {[['meeting', 'Meetings'], ['plan', 'Personal plans'], ['google', 'Google Calendar']].map(([k, label]) => (
+          {[['meeting', 'Meetings'], ['task', 'Task deadlines'], ['plan', 'Personal plans'], ['google', 'Google Calendar']].map(([k, label]) => (
             <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: 4, background: kindColor(k) }} />{label}
             </span>
@@ -309,7 +318,7 @@ export default function CalendarView({
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="3" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>
             </div>
             <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>Nothing scheduled</div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', maxWidth: 220 }}>Your meetings, plans and Google events for this day show up here.</div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', maxWidth: 220 }}>Your meetings, task deadlines, plans and Google events for this day show up here.</div>
             <button onClick={openNewPlan} style={{ ...pillBtn, marginTop: 4 }}>+ Add a plan</button>
           </div>
         ) : (
@@ -357,6 +366,26 @@ export default function CalendarView({
                     {tag('plan', 'Personal plan')}
                   </div>
                 </div>
+              );
+            }
+            if (item.kind === 'task') {
+              const t = item.data;
+              const pr = TASK_PRIORITIES.find(p => p.value === t.priority);
+              const done = t.status === 'completed';
+              return (
+                <button key={item.key} onClick={() => onOpenTask?.(t.task_id)} style={{ ...card, cursor: onOpenTask ? 'pointer' : 'default' }}>
+                  {bar('task')}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#15803d' }}>Due {timeOf(t.due_at)}</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.88rem', color: done ? 'var(--text-muted)' : 'var(--text-primary)', textDecoration: done ? 'line-through' : 'none', marginTop: 2 }}>{t.title}</div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      {tag('task', 'Task')}
+                      {pr && pr.value !== 'normal' && (
+                        <span style={{ display: 'inline-block', marginTop: 8, fontSize: '0.64rem', fontWeight: 700, color: pr.color, border: `1px solid ${pr.color}`, borderRadius: 999, padding: '1px 8px' }}>{pr.label}</span>
+                      )}
+                    </div>
+                  </div>
+                </button>
               );
             }
             const ev = item.data;

@@ -49,13 +49,6 @@ fun AppNavigation(pendingIncomingCall: IncomingCallData? = null) {
         return
     }
 
-    // Idle auto-logout: the session was dropped; access token required to continue.
-    val idleLockedUser by com.dilarion.app.security.IdleLogoutManager.lockedUser.collectAsState()
-    idleLockedUser?.let { user ->
-        com.dilarion.app.ui.components.IdleLockScreen(username = user)
-        return
-    }
-
     val navController = rememberNavController()
     val overlayVm: CallOverlayViewModel = hiltViewModel()
     val incomingCall by overlayVm.incomingCall.collectAsState()
