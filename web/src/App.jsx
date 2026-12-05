@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import logoUrl from '../logo.jpg'
+import './landing.css'
 import { parseStaffSheet, downloadStaffTemplate } from './staffSheet'
 import { forgotOrganizationPassword, getOrganization, getOrganizationUsers, inviteOrganizationStaff, loginOrganization, resendStaffInvite, resendStaffInvites, resetOrganizationPassword, resetStaffLogin, submitOrganization, getOrgStaffPrivileges, setStaffPrivileges, sendOrgBroadcast, getOrgBroadcasts, getOrgDeletionRequests, approveOrgDeletion, denyOrgDeletion, getOrgResetRequests, approveOrgReset, denyOrgReset, getPermissionCatalog, getOrgRoles, createOrgRole, updateOrgRole, deleteOrgRole, getMemberRoles, assignMemberRole, getGroupPolicies, setGroupPolicy, getGuestOptions, getGuestInvites, createGuestInvite, updateGuestInvite, revokeGuestInvite, getGuests, updateGuest, revokeGuest, getOutboundGuests, setGuestPolicy } from './api'
 // Installers are served from file storage (e.g. a public Afribase bucket) set
@@ -70,6 +71,13 @@ const Icon = ({ name, size = 20 }) => {
     send: <><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4 20-7Z"/></>,
     megaphone: <><path d="m3 11 14-6v14L3 13z"/><path d="M3 11v2a2 2 0 0 0 2 2h1"/><path d="M11 18.5 9 19a2 2 0 0 1-2-2v-2"/></>,
     sliders: <><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></>,
+    folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>,
+    doc: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></>,
+    file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></>,
+    cursor: <><path d="m4 4 7 17 2.5-7.5L21 11Z"/></>,
+    history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></>,
+    server: <><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></>,
+    chevron: <path d="m6 9 6 6 6-6"/>,
   }
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
@@ -80,6 +88,7 @@ const WEB_APP_URL = 'https://web-dilarion.eibstratoc.com/'
 function Header({ navigate, authenticated }) {
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
+  const [menu, setMenu] = useState(false)
   useEffect(() => { const on = () => setScrolled(scrollY > 12); on(); addEventListener('scroll', on, { passive: true }); return () => removeEventListener('scroll', on) }, [])
   const go = (next) => { setOpen(false); navigate(next) }
   const jump = (id) => { setOpen(false); const run = () => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }); if (document.getElementById(id)) run(); else { navigate('home'); setTimeout(run, 80) } }
@@ -91,9 +100,13 @@ function Header({ navigate, authenticated }) {
     </div>}
     <nav className={open ? 'nav-open' : ''}>
       {!authenticated && <>
-        <button onClick={() => jump('features')}>Features</button>
-        <button onClick={() => jump('how')}>How it works</button>
+        <div className={`nav-products${menu ? ' open' : ''}`} onMouseEnter={() => setMenu(true)} onMouseLeave={() => setMenu(false)}>
+          <button aria-expanded={menu} onClick={() => setMenu(!menu)}>Products <Icon name="chevron" size={14}/></button>
+          <div className="products-menu">{PRODUCTS.map(p => <button key={p.id} onClick={() => { setMenu(false); jump(p.id) }}><span><Icon name={p.icon} size={18}/></span><span><strong>Dilarion {p.name}</strong><small>{p.line}</small></span></button>)}</div>
+        </div>
+        <button onClick={() => jump('collaboration')}>Collaboration</button>
         <button onClick={() => jump('security')}>Security</button>
+        <button onClick={() => jump('organizations')}>Organizations</button>
         <button onClick={() => jump('download')}>Download</button>
         <span className="nav-sep"/>
         <button className="nav-portal" onClick={() => go('login')}>Admin portal</button>
@@ -158,9 +171,10 @@ function useReveal() {
 function Footer() {
   return <footer className="site-footer">
     <div className="footer-top">
-      <div className="footer-brand"><img src={logoUrl} alt=""/><div><strong>Dilarion</strong><span>Secure communication for modern organizations.</span></div></div>
+      <div className="footer-brand"><img src={logoUrl} alt=""/><div><strong>Dilarion</strong><span>The encrypted workspace for organizations.</span></div></div>
       <div className="footer-cols">
-        <div><small>Product</small><a href="/#features">Features</a><a href="/#security">Security</a><a href="/#download">Download</a></div>
+        <div><small>Products</small><a href="/#messaging">Messaging</a><a href="/#meetings">Meetings</a><a href="/#drive">Drive</a><a href="/#docs">Docs</a></div>
+        <div><small>Security</small><a href="/#security">Encryption</a><a href="/#collaboration">Private collaboration</a><a href="/#faq">FAQ</a><a href="mailto:security@dilarion.xyz">Report a vulnerability</a></div>
         <div><small>Access</small><a href="/#/request">Request account</a><a href="/#/login">Admin portal</a><a href={WEB_APP_URL}>Open web app</a></div>
         <div><small>Company</small><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a><a href="mailto:support@dilarion.xyz">Contact</a></div>
       </div>
@@ -200,33 +214,144 @@ function LegalPage({ type }) {
   </main>
 }
 
-const FEATURES = [
-  { icon: 'chat', title: 'Private team messaging', text: 'Chats, groups and channels your team will actually use — encrypted from the moment you hit send.', big: 'chat' },
-  { icon: 'video', title: 'HD calls & meetings', text: 'Crystal-clear voice and video, scheduled meetings and instant join links. Meet in seconds, not minutes.' },
-  { icon: 'calendar', title: 'Shared calendar', text: 'Every meeting and deadline in one view, synced with Google Calendar.' },
-  { icon: 'tasks', title: 'Tasks that get done', text: 'Assign work, track progress and collect reports without leaving the conversation.' },
-  { icon: 'megaphone', title: 'Company announcements', text: 'Reach every employee at once with official updates they won’t miss.' },
-  { icon: 'shield', title: 'Protected sign-in', text: 'Two-factor authentication and a personal security key keep every account safe.' },
-  { icon: 'users', title: 'Your company, your rules', text: 'Add staff in bulk, choose who can manage what, and approve changes from one simple admin portal.', big: 'admin' },
+// ── Landing page ─────────────────────────────────────────────────────────────
+
+const PRODUCTS = [
+  { id: 'messaging', icon: 'chat', name: 'Messaging', line: 'End-to-end encrypted chats, groups and channels.' },
+  { id: 'meetings', icon: 'video', name: 'Meetings', line: 'HD calls, meeting links and a shared calendar.' },
+  { id: 'drive', icon: 'folder', name: 'Drive', line: 'Zero-access file storage with approval-gated downloads.' },
+  { id: 'docs', icon: 'doc', name: 'Docs', line: 'Write together in real time, with every edit attributed.' },
 ]
+
+const jumpTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
 
 function PhoneMock() {
   return <div className="phone">
-    <div className="phone-top"><div className="phone-brand"><img src={logoUrl} alt=""/> Dilarion</div><span className="phone-pill"><Icon name="lock" size={11}/> Secure</span></div>
+    <div className="phone-top"><div className="phone-brand"><img src={logoUrl} alt=""/> Dilarion</div><span className="phone-pill"><Icon name="lock" size={11}/> Encrypted</span></div>
     <div className="phone-body">
-      <h3>What does your team<br/>need today?</h3>
-      <div className="phone-chips"><span><Icon name="chat" size={14}/>Message<br/>a channel</span><span><Icon name="video" size={14}/>Start a<br/>meeting</span><span><Icon name="tasks" size={14}/>Assign<br/>a task</span></div>
+      <h3>Board pack<br/>is ready to review.</h3>
       <div className="phone-thread">
-        <div className="bubble in"><b>Finance</b>Q3 numbers are in the channel.</div>
-        <div className="bubble out">Thanks — reviewing now.</div>
+        <div className="bubble in"><b>Finance</b>Draft is in Docs. Add your notes there.</div>
+        <div className="bubble out">On it. Editing section 3 now.</div>
       </div>
     </div>
     <div className="phone-composer"><span>Write a message…</span><i><Icon name="send" size={14}/></i></div>
   </div>
 }
 
+/** A Dilarion Docs window with two collaborators typing at once. */
+function DocMock({ compact = false }) {
+  return <div className={`doc-mock${compact ? ' compact' : ''}`}>
+    <div className="doc-bar">
+      <span className="doc-dots"><i/><i/><i/></span>
+      <span className="doc-title"><Icon name="doc" size={14}/> Q4 Strategy Brief</span>
+      <span className="doc-people"><b className="p1">AO</b><b className="p2">KM</b><b className="p3">TN</b></span>
+      <span className="doc-lock"><Icon name="lock" size={11}/> E2EE</span>
+    </div>
+    <div className="doc-page">
+      <h4>Q4 Strategy Brief</h4>
+      <p><span className="by-a">Revenue grew 18% this quarter, led by the new enterprise accounts.</span> <span className="by-b">We will expand the Lagos office in January</span><span className="caret c-b"><em>Kunle</em></span></p>
+      <p className="line-l"/>
+      <p><span className="by-c">Hiring plan: two engineers and one</span><span className="caret c-a"><em>Amaka</em></span> <span className="muted-line"/></p>
+      <div className="doc-comment"><b className="p3">TN</b><span><strong>Tolu</strong>Can we add the budget table here?</span></div>
+      {!compact && <><p className="line-m"/><p className="line-s"/></>}
+    </div>
+  </div>
+}
+
+function DriveMock() {
+  const rows = [
+    ['folder', 'Board meetings', 'Shared · 14 items', ''],
+    ['doc', 'Q4 Strategy Brief', 'Edited 2 min ago by Kunle', 'Editing'],
+    ['file', 'Vendor contract.pdf', 'Version 3 · Amaka', ''],
+    ['file', 'Payroll — November.xlsx', 'Download needs approval', 'Locked'],
+  ]
+  return <div className="drive-mock">
+    <div className="drive-head"><strong>Dilarion Drive</strong><span><Icon name="search" size={14}/> Search files</span></div>
+    <div className="drive-tabs"><span className="on">My files</span><span>Shared</span><span>Organization</span><span>Recent</span></div>
+    {rows.map(([icon, name, meta, tag]) => <div className="drive-row" key={name}>
+      <span className={`drive-icon ${icon}`}><Icon name={icon} size={16}/></span>
+      <span className="drive-name"><strong>{name}</strong><small>{meta}</small></span>
+      {tag && <em className={tag.toLowerCase()}>{tag === 'Locked' ? <Icon name="lock" size={11}/> : <i/>}{tag}</em>}
+    </div>)}
+    <div className="drive-foot"><Icon name="lock" size={12}/> Encrypted on your device before upload</div>
+  </div>
+}
+
+function MeetMock() {
+  return <div className="meet-mock">
+    <div className="meet-grid">{[['AO', 'Amaka'], ['KM', 'Kunle'], ['TN', 'Tolu'], ['FB', 'Funmi']].map(([ini, name], i) => <div key={ini} className={i === 1 ? 'speaking' : ''}><span>{ini}</span><small>{name}</small></div>)}</div>
+    <div className="meet-bar"><span><Icon name="mic" size={15}/></span><span><Icon name="video" size={15}/></span><span className="end">Leave</span><small><Icon name="lock" size={11}/> Encrypted call</small></div>
+  </div>
+}
+
+function ChatMock() {
+  return <div className="chat-mock">
+    <div className="chat-head"><span className="chat-avatar">#</span><span><strong>leadership</strong><small>8 members · end-to-end encrypted</small></span></div>
+    <div className="chat-body">
+      <div className="bubble in"><b>Amaka</b>Board meeting moved to 3pm.</div>
+      <div className="bubble out">Noted. Sharing the brief from Drive.</div>
+      <div className="chat-file"><Icon name="doc" size={16}/><span><strong>Q4 Strategy Brief</strong><small>Dilarion Docs · 3 editing</small></span></div>
+      <div className="bubble in"><b>Kunle</b>Thanks, adding my section now.</div>
+    </div>
+  </div>
+}
+
+const SHOWCASE = [
+  {
+    id: 'messaging', kicker: 'Dilarion Messaging', title: 'Conversations only your team can read.', Visual: ChatMock,
+    text: 'Chats, groups and channels encrypted on the sender’s device and opened only by the people in the conversation.',
+    points: ['End-to-end encryption for every message and file', 'Company-wide announcements and broadcasts', 'Tasks and reports inside the conversation'],
+  },
+  {
+    id: 'meetings', kicker: 'Dilarion Meetings', title: 'Meet in seconds. Privately.', Visual: MeetMock,
+    text: 'HD voice and video calls, scheduled meetings and instant join links, with one calendar for the whole organization.',
+    points: ['Encrypted calls and screen sharing', 'Meeting links for staff and invited guests', 'Shared calendar that syncs with Google Calendar'],
+  },
+  {
+    id: 'drive', kicker: 'Dilarion Drive', title: 'Your files. Your keys. Nobody else’s.', Visual: DriveMock,
+    text: 'Store, organize and share files with zero-access encryption. Files and file names are encrypted on your device before they reach our servers.',
+    points: ['Share folders and files as viewer or editor', 'Every save kept as a version you can restore', 'Downloads leave only with an admin’s approval', 'Files shared in chat appear in Drive automatically'],
+  },
+  {
+    id: 'docs', kicker: 'Dilarion Docs', title: 'Write together, in real time.', Visual: DocMock,
+    text: 'Everyone edits the same document at once. See each person’s cursor, know who wrote what, and discuss changes right on the page.',
+    points: ['Live cursors and presence for every collaborator', 'Author colours, track changes and full history', 'Comments and mentions on any line', 'Opens and saves Word documents'],
+  },
+]
+
+const PILLARS = [
+  ['lock', 'End-to-end encryption', 'Messages, files and documents are encrypted on your device. Only the people you share with hold the keys.'],
+  ['key', 'Zero-access storage', 'Drive and Docs store only encrypted data. We cannot read your files, even if we wanted to.'],
+  ['building', 'A private space per organization', 'Every organization is isolated. Your staff, files and calls are never visible to another company.'],
+  ['shield', 'Approval before anything leaves', 'Downloads, exports and copies of sensitive files need approval from an admin you choose.'],
+  ['eye', 'Full admin control', 'Decide who joins, who manages what and who can approve. Every sensitive action is logged.'],
+  ['users', 'Verified accounts only', 'Organizations are reviewed before going live, and every staff account is activated with a private code.'],
+]
+
+const COMPARE = [
+  ['End-to-end encrypted messages and calls', true, false],
+  ['Zero-access encrypted files and documents', true, false],
+  ['Real-time co-editing with author attribution', true, true],
+  ['Downloads gated by admin approval', true, false],
+  ['Isolated workspace for each organization', true, true],
+  ['Your data never used for advertising or AI training', true, false],
+]
+
+const FAQ = [
+  ['Can Dilarion read my files or messages?', 'No. Messages, Drive files and Docs are encrypted on your device with keys that only you and the people you share with hold. Our servers store encrypted data they cannot open.'],
+  ['How does real-time editing work if documents are encrypted?', 'Each edit is encrypted on the device of the person typing, then relayed to the other editors, who decrypt it locally. The server passes edits along without being able to read them.'],
+  ['Can several people edit a document at the same time?', 'Yes. Everyone sees each other’s cursors live, every change is attributed to its author, and comments sit right next to the text they discuss.'],
+  ['Can staff download files from Drive?', 'Your organization decides. Sensitive files can require an admin’s approval before a copy leaves Dilarion, and approvals are tied to the exact version that was approved.'],
+  ['Does it work with Word documents?', 'Yes. Upload a .docx and it opens in Dilarion Docs for editing, with its earlier versions kept in Drive.'],
+  ['Which devices are supported?', 'Windows, macOS, Android and any modern web browser. Your workspace stays in sync across all of them.'],
+  ['How do we get started?', 'Request a workspace for your organization. Once it is approved, invite your staff one by one or from a spreadsheet, and they can start the same day.'],
+]
+
 function Home({ navigate }) {
   useReveal()
+  // Plain anchors (/#drive) land here: scroll once the sections exist.
+  useEffect(() => { const id = location.hash.slice(1); if (id && !id.startsWith('/')) setTimeout(() => jumpTo(id), 120) }, [])
   const latest = useLatestDownloads()
   return <main className="landing">
     <section className="hero-shell">
@@ -235,18 +360,23 @@ function Home({ navigate }) {
           <WireArt variant="hero"/>
           <div className="hero-grain"/>
           <div className="hero-copy">
-            <span className="mono hero-tag">Secure workplace communication</span>
-            <RevealTitle lines={['Own Your', 'Organization’s', 'Conversations']}/>
-            <p className="hero-sub">The secure workspace for messaging, calls and meetings — built for teams that take privacy seriously.</p>
+            <span className="mono hero-tag">Messaging · Meetings · Drive · Docs</span>
+            <RevealTitle className="hero-title" lines={['Work Together.', 'Keep It', 'Private.']}/>
+            <p className="hero-sub">Dilarion is the encrypted workspace for organizations. Message, meet, store files and write documents together, while only your people hold the keys.</p>
             <div className="hero-actions">
-              <button className="button primary" onClick={() => navigate('request')}>Get started <Icon name="arrow" size={18}/></button>
+              <button className="button primary" onClick={() => navigate('request')}>Request your workspace <Icon name="arrow" size={18}/></button>
               <a className="button glass" href={WEB_APP_URL}><Icon name="globe" size={17}/> Open web app</a>
             </div>
+            <ul className="hero-proof">
+              <li><Icon name="check" size={14}/> End-to-end encrypted</li>
+              <li><Icon name="check" size={14}/> Zero-access Drive and Docs</li>
+              <li><Icon name="check" size={14}/> Live co-editing</li>
+            </ul>
           </div>
-          <span className="mono hero-label l1">Encrypted</span>
-          <span className="mono hero-label l2">Private</span>
-          <span className="mono hero-label l3">Verified</span>
-          <div className="hero-phone"><PhoneMock/></div>
+          <div className="hero-visual">
+            <DocMock compact/>
+            <div className="hero-visual-phone"><PhoneMock/></div>
+          </div>
         </div>
       </div>
     </section>
@@ -254,43 +384,83 @@ function Home({ navigate }) {
     <section className="web-access">
       <a className="web-access-card" href={WEB_APP_URL}>
         <span className="web-access-icon"><Icon name="globe" size={22}/></span>
-        <span className="web-access-text"><strong>Already on Dilarion? Sign in on the web.</strong><small>No download needed — open your workspace in any browser.</small></span>
+        <span className="web-access-text"><strong>Already on Dilarion? Sign in on the web.</strong><small>No download needed. Open your workspace in any browser.</small></span>
         <span className="web-access-url">web-dilarion.eibstratoc.com</span>
         <span className="button primary">Open web app <Icon name="arrow" size={17}/></span>
       </a>
     </section>
 
-    <section className="marquee" aria-label="What Dilarion includes"><div className="marquee-track">{[0, 1].map(k => <div key={k} aria-hidden={k === 1}>{['Team chat', 'HD calls', 'Meetings', 'Shared calendar', 'Tasks', 'Announcements', 'Admin portal', 'Works on every device'].map(t => <span key={t}>{t}<i/></span>)}</div>)}</div></section>
-
-    <section className="section" id="features">
-      <div className="section-head reveal"><span className="mono">Features</span><h2>One app for how<br/><em>your team works.</em></h2><p>Replace scattered chats, calls and spreadsheets with a single secure workspace your whole organization can trust.</p></div>
-      <div className="bento">{FEATURES.map((f, i) => <article key={f.title} className={`bento-card reveal${f.big ? ' big' : ''}`} style={{ '--i': i }}>
-        <div className="bento-icon"><Icon name={f.icon} size={22}/></div><h3>{f.title}</h3><p>{f.text}</p>
-        {f.big === 'chat' && <div className="bento-visual chat-visual"><span className="b1">Board meeting moved to 3pm.</span><span className="b2">Noted. Sending the deck.</span><span className="b3"><Icon name="lock" size={12}/> Encrypted</span></div>}
-        {f.big === 'admin' && <div className="bento-visual admin-visual">{[['AO', 'Amaka Obi', 'Admin'], ['KM', 'Kunle Martins', 'Active'], ['TN', 'Tolu Nwosu', 'Invited']].map(([ini, name, tag]) => <div key={ini}><span>{ini}</span><strong>{name}</strong><em className={tag.toLowerCase()}>{tag}</em></div>)}</div>}
-      </article>)}</div>
+    <section className="trust-strip" aria-label="Dilarion at a glance">
+      {[['lock', 'End-to-end encrypted'], ['key', 'Zero-access storage'], ['building', 'Isolated per organization'], ['globe', 'Windows · macOS · Android · Web']].map(([icon, t]) => <div key={t}><Icon name={icon} size={18}/><span>{t}</span></div>)}
     </section>
 
-    <section className="section how" id="how">
-      <div className="section-head reveal"><span className="mono">How it works</span><h2>Up and running<br/><em>in three simple steps.</em></h2></div>
-      <div className="steps">{[
-        ['01', 'building', 'Tell us about your team', 'Fill in a short form with your organization’s details. It takes about two minutes.'],
-        ['02', 'shield', 'Get approved', 'We verify your organization and set up your private workspace.'],
-        ['03', 'users', 'Bring everyone in', 'Invite staff one by one or upload a spreadsheet. They’re chatting the same day.'],
-      ].map(([n, icon, t, d], i) => <article className="step reveal" key={n} style={{ '--i': i }}><span className="step-num">{n}</span><div className="step-icon"><Icon name={icon} size={22}/></div><h3>{t}</h3><p>{d}</p></article>)}</div>
-      <div className="how-cta reveal"><button className="button primary" onClick={() => navigate('request')}>Get started <Icon name="arrow" size={18}/></button><button className="button glass" onClick={() => navigate('login')}>Admin portal</button></div>
+    <section className="section" id="products">
+      <div className="section-head reveal"><span className="mono">The Dilarion suite</span><h2>One private workspace.<br/><em>Four apps that work as one.</em></h2><p>Everything your organization needs to talk, meet and get work done, protected by the same encryption and managed from one admin portal.</p></div>
+      <div className="suite-grid">{PRODUCTS.map((p, i) => <button key={p.id} className="suite-card reveal" style={{ '--i': i }} onClick={() => jumpTo(p.id)}>
+        <span className="suite-icon"><Icon name={p.icon} size={24}/></span>
+        <span className="suite-name">Dilarion {p.name}</span>
+        <span className="suite-line">{p.line}</span>
+        <span className="suite-more">Learn more <Icon name="arrow" size={15}/></span>
+      </button>)}</div>
+    </section>
+
+    {SHOWCASE.map(({ id, kicker, title, text, points, Visual }, i) => <section key={id} className={`section showcase${i % 2 ? ' flip' : ''}`} id={id}>
+      <div className="showcase-copy reveal">
+        <span className="kicker">{kicker}</span>
+        <h2>{title}</h2>
+        <p>{text}</p>
+        <ul>{points.map(pt => <li key={pt}><span><Icon name="check" size={14}/></span>{pt}</li>)}</ul>
+      </div>
+      <div className="showcase-visual reveal" style={{ '--i': 1 }}><Visual/></div>
+    </section>)}
+
+    <section className="section collab" id="collaboration">
+      <div className="section-head center reveal"><span className="mono">Drive + Docs</span><h2>Collaboration without<br/><em>giving up privacy.</em></h2><p>Most tools make you choose between working together and keeping work private. Dilarion Drive and Docs do both.</p></div>
+      <div className="collab-grid">{[
+        ['cursor', 'Live cursors and presence', 'See who is in the document and where they are typing, as it happens.'],
+        ['users', 'Know who wrote what', 'Each collaborator has a colour. Turn on author view to see every contribution at a glance.'],
+        ['chat', 'Comments and mentions', 'Discuss a sentence where it sits. Mention a colleague and they are notified in Dilarion.'],
+        ['history', 'Full version history', 'Every save is kept. Compare versions and restore any of them in one click.'],
+        ['folder', 'Organized in Drive', 'Documents live in folders with viewer and editor sharing, alongside every other file.'],
+        ['lock', 'Encrypted edit by edit', 'Every keystroke is encrypted before it leaves the device. The server relays edits it cannot read.'],
+      ].map(([icon, t, d], i) => <article key={t} className="collab-card reveal" style={{ '--i': i }}><span><Icon name={icon} size={20}/></span><h3>{t}</h3><p>{d}</p></article>)}</div>
     </section>
 
     <section className="section security" id="security">
-      <div className="security-card reveal">
-        <WireArt variant="side"/>
-        <div className="security-copy"><span className="mono">Security</span><h2>Private by default.<br/><em>Trusted by design.</em></h2><p>Your conversations belong to your organization — nobody else. Every company gets its own private space, and every account is verified before it goes live.</p></div>
-        <ul className="security-list">{[
-          ['lock', 'End-to-end encryption', 'Messages are locked on your device before they’re sent. Only the people in the chat can read them.'],
-          ['shield', 'Your own private space', 'Your staff, chats and calls are never visible to another company.'],
-          ['key', 'Extra protection for sensitive actions', 'A personal security key guards the actions that matter most.'],
-          ['eye', 'Full admin control', 'Decide who joins, who manages what, and when accounts are removed.'],
-        ].map(([icon, t, d]) => <li key={t}><span><Icon name={icon} size={18}/></span><div><strong>{t}</strong><small>{d}</small></div></li>)}</ul>
+      <div className="section-head reveal"><span className="mono">Security</span><h2>Private by default.<br/><em>Built on encryption.</em></h2><p>Privacy is not a setting in Dilarion. It is how the product is built, from the first message to the last file.</p></div>
+      <div className="pillars">{PILLARS.map(([icon, t, d], i) => <article key={t} className="pillar reveal" style={{ '--i': i }}><span><Icon name={icon} size={20}/></span><h3>{t}</h3><p>{d}</p></article>)}</div>
+      <div className="encrypt-flow reveal">
+        <div className="flow-head"><span className="kicker">How encryption works</span><h3>Your data is locked before it leaves your device.</h3></div>
+        <ol>
+          <li><span className="flow-icon"><Icon name="doc" size={20}/></span><strong>You write or upload</strong><small>A message, a file or an edit to a document.</small></li>
+          <li><span className="flow-icon"><Icon name="lock" size={20}/></span><strong>Encrypted on your device</strong><small>Locked with keys that only you and your collaborators hold.</small></li>
+          <li><span className="flow-icon"><Icon name="server" size={20}/></span><strong>Stored as ciphertext</strong><small>Dilarion’s servers keep and relay data they cannot read.</small></li>
+          <li><span className="flow-icon"><Icon name="users" size={20}/></span><strong>Opened by your team</strong><small>Only the people you share with can decrypt it.</small></li>
+        </ol>
+      </div>
+    </section>
+
+    <section className="section" id="organizations">
+      <div className="org-card reveal">
+        <div className="org-copy">
+          <span className="mono">For organizations</span>
+          <h2>Run your whole company<br/><em>from one portal.</em></h2>
+          <p>Add staff in bulk, set roles and privileges, send official broadcasts and choose who approves sensitive actions. Everything stays inside your organization.</p>
+          <div className="hero-actions center-left"><button className="button primary" onClick={() => navigate('request')}>Request your workspace <Icon name="arrow" size={18}/></button><button className="button glass" onClick={() => navigate('login')}>Admin portal</button></div>
+        </div>
+        <div className="steps compact">{[
+          ['01', 'building', 'Tell us about your team', 'A short form with your organization’s details. About two minutes.'],
+          ['02', 'shield', 'Get approved', 'We verify your organization and set up its private workspace.'],
+          ['03', 'users', 'Bring everyone in', 'Invite staff one by one or from a spreadsheet. They start the same day.'],
+        ].map(([n, icon, t, d], i) => <article className="step reveal" key={n} style={{ '--i': i }}><span className="step-num">{n}</span><div className="step-icon"><Icon name={icon} size={20}/></div><h3>{t}</h3><p>{d}</p></article>)}</div>
+      </div>
+    </section>
+
+    <section className="section" id="compare">
+      <div className="section-head reveal"><span className="mono">Why Dilarion</span><h2>Built differently<br/><em>from the ground up.</em></h2></div>
+      <div className="compare reveal" role="table" aria-label="Dilarion compared with a typical cloud workspace">
+        <div className="compare-row head" role="row"><span role="columnheader">Feature</span><span role="columnheader"><img src={logoUrl} alt=""/> Dilarion</span><span role="columnheader">Typical cloud workspace</span></div>
+        {COMPARE.map(([t, us, them]) => <div className="compare-row" role="row" key={t}><span role="cell">{t}</span><span role="cell" className="yes"><Icon name="check" size={16}/></span><span role="cell" className={them ? 'yes dim' : 'no'}>{them ? <Icon name="check" size={16}/> : <Icon name="close" size={14}/>}</span></div>)}
       </div>
     </section>
 
@@ -304,12 +474,17 @@ function Home({ navigate }) {
       </div>
     </section>
 
+    <section className="section" id="faq">
+      <div className="section-head reveal"><span className="mono">FAQ</span><h2>Questions, answered.</h2></div>
+      <div className="faq">{FAQ.map(([q, a]) => <details key={q} className="reveal"><summary>{q}<span><Icon name="plus" size={16}/></span></summary><p>{a}</p></details>)}</div>
+    </section>
+
     <section className="section final">
       <div className="final-card reveal">
         <div className="final-glow"/>
-        <h2>Ready to give your team<br/>a safer place to talk?</h2>
-        <p>Set up your organization in minutes. Your team can be chatting, calling and meeting on Dilarion the same day.</p>
-        <div className="hero-actions center"><button className="button primary" onClick={() => navigate('request')}>Get started <Icon name="arrow" size={18}/></button><a className="button glass" href={WEB_APP_URL}><Icon name="globe" size={17}/> Open web app</a></div>
+        <h2>Give your team a private<br/>place to work together.</h2>
+        <p>Messaging, meetings, Drive and Docs in one encrypted workspace. Set up your organization today.</p>
+        <div className="hero-actions center"><button className="button primary" onClick={() => navigate('request')}>Request your workspace <Icon name="arrow" size={18}/></button><a className="button glass" href={WEB_APP_URL}><Icon name="globe" size={17}/> Open web app</a></div>
       </div>
     </section>
   </main>
@@ -672,7 +847,7 @@ function ForgotPasswordPage({ navigate }){
 
 export default function App(){
   const [token,setToken]=useState(()=>localStorage.getItem('dilarion_org_token')||'')
-  const pageFromLocation=()=>{const path=location.pathname.replace(/\/$/,'');if(path==='/privacy')return 'privacy';if(path==='/terms')return 'terms';return location.hash.replace('#/','')||(token?'dashboard':'home')}; const [page,setPage]=useState(pageFromLocation)
+  const pageFromLocation=()=>{const path=location.pathname.replace(/\/$/,'');if(path==='/privacy')return 'privacy';if(path==='/terms')return 'terms';return (location.hash.startsWith('#/')&&location.hash.slice(2))||(token?'dashboard':'home')}; const [page,setPage]=useState(pageFromLocation)
   useEffect(()=>{const listener=()=>setPage(pageFromLocation());addEventListener('hashchange',listener);addEventListener('popstate',listener);return()=>{removeEventListener('hashchange',listener);removeEventListener('popstate',listener)}},[token])
   const navigate=(next)=>{if(next==='privacy'||next==='terms'){history.pushState({},'',`/${next}`);setPage(next)}else if(location.pathname!=='/'){location.assign(next==='home'?'/':`/#/${next}`);return}else{location.hash=`#/${next}`;setPage(next)}window.scrollTo(0,0)}
   const onLogin=(nextToken)=>{localStorage.setItem('dilarion_org_token',nextToken);setToken(nextToken)}
