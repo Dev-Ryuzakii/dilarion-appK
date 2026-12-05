@@ -62,7 +62,7 @@ object OrgContext {
     }
 }
 
-/** Guest invite links: https://web.dilarion.xyz/guest-invite/<token> or dilarion://guest-invite/<token>. */
+/** Guest invite links: https://web-dilarion.eibstratoc.com/guest-invite/<token> or dilarion://guest-invite/<token>. */
 object GuestInviteLinks {
     private val TOKEN_RE = Regex("^[A-Za-z0-9_-]{16,128}$")
 
@@ -74,7 +74,7 @@ object GuestInviteLinks {
         val path = when (u.scheme?.lowercase()) {
             "http", "https" -> {
                 val host = u.host?.lowercase() ?: return null
-                if (host != "dilarion.xyz" && !host.endsWith(".dilarion.xyz")) return null
+                if (!com.dilarion.app.utils.MeetingLinks.isDilarionWebHost(host)) return null
                 u.rawPath ?: ""
             }
             "dilarion" -> if (u.isOpaque) u.rawSchemeSpecificPart ?: "" else "${u.host ?: ""}${u.rawPath ?: ""}"

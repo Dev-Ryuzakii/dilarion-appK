@@ -11,10 +11,19 @@ import java.net.URLEncoder
  * services/linkParse.ts. Pure JVM (java.net.URI, no android.net.Uri) so unit
  * tests can load it.
  *
- * Meeting links look like https://web.dilarion.xyz/meet/<JOIN_CODE>.
+ * Meeting links look like https://web-dilarion.eibstratoc.com/meet/<JOIN_CODE>.
  */
 object MeetingLinks {
-    const val BASE = "https://web.dilarion.xyz/meet"
+    /** Production web app; only used when the server sent no join_url. */
+    const val WEB_APP_URL = "https://web-dilarion.eibstratoc.com"
+    const val BASE = "$WEB_APP_URL/meet"
+
+    /** Dilarion's own web hosts: the eibstratoc.com deployments (production and
+     * test) and the older dilarion.xyz ones. */
+    fun isDilarionWebHost(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "dilarion.xyz" || h.endsWith(".dilarion.xyz") || h == "eibstratoc.com" || h.endsWith(".eibstratoc.com")
+    }
 
     private val CODE_RE = Regex("^[A-Za-z0-9-]{4,32}$")
 
@@ -30,7 +39,7 @@ object MeetingLinks {
         val path: String = when (scheme) {
             "http", "https" -> {
                 val host = u.host?.lowercase() ?: return null
-                if (host != "dilarion.xyz" && !host.endsWith(".dilarion.xyz")) return null
+                if (!isDilarionWebHost(host)) return null
                 u.rawPath ?: ""
             }
             // dilarion://meet/CODE (host "meet") or dilarion:meet/CODE (opaque).
@@ -57,7 +66,7 @@ object MeetingLinks {
             // Someone else's link (or ours, mangled) — don't guess a code out of it.
             val u = runCatching { URI(text) }.getOrNull()
             val host = u?.host?.lowercase() ?: return null
-            if (host != "dilarion.xyz" && !host.endsWith(".dilarion.xyz")) return null
+            if (!isDilarionWebHost(host)) return null
             val tail = (u.rawPath ?: "").trimEnd('/').substringAfterLast('/')
             return tail.takeIf { CODE_RE.matches(it) }
         }

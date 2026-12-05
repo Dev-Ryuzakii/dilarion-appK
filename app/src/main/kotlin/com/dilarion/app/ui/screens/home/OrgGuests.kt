@@ -289,7 +289,7 @@ fun GuestInviteDialog(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Paste the invite link another organization sent you. You join as a guest and keep your own organization.", fontSize = 14.sp, color = TextSecondary)
-                        OutlinedTextField(value = link, onValueChange = { link = it }, singleLine = true, placeholder = { Text("https://web.dilarion.xyz/guest-invite/…") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = link, onValueChange = { link = it }, singleLine = true, placeholder = { Text("https://web-dilarion.eibstratoc.com/guest-invite/…") }, modifier = Modifier.fillMaxWidth())
                         state.error?.let { Text(it, color = DilarionRed, fontSize = 13.sp) }
                     }
                 },

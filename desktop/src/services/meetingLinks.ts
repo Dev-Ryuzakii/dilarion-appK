@@ -3,7 +3,7 @@ import { parseMeetingLink } from './linkParse';
 
 export { MEETING_LINK_BASE, meetingLinkFor, parseMeetingLink, buildMeetingIcs, meetingInviteText } from './linkParse';
 
-// Shareable meeting links: https://web.dilarion.xyz/meet/<JOIN_CODE>.
+// Shareable meeting links: https://web-dilarion.eibstratoc.com/meet/<JOIN_CODE>.
 // The server sends the same shape as `join_url`; this builds it when an older
 // server didn't. Inside the app a tap on one opens the meeting lobby instead
 // of a browser tab.

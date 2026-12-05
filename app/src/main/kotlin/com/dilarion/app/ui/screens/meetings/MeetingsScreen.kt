@@ -91,7 +91,7 @@ fun MeetingsScreen(
 
     fun submitCode() {
         val code = com.dilarion.app.utils.MeetingLinks.parseJoinInput(joinCode)
-        if (code == null) joinError = "Enter a meeting code or paste a meeting link (web.dilarion.xyz/meet/…)." else onJoined(code, null)
+        if (code == null) joinError = "Enter a meeting code or paste a meeting link (web-dilarion.eibstratoc.com/meet/…)." else onJoined(code, null)
     }
 
     Column(Modifier.fillMaxSize().background(PageBg).statusBarsPadding()) {

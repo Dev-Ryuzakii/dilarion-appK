@@ -10,6 +10,7 @@ class GuestInviteLinksTest {
 
     @Test fun parsesOurInviteLinks() {
         assertEquals(tok, GuestInviteLinks.parse("https://web.dilarion.xyz/guest-invite/$tok"))
+        assertEquals(tok, GuestInviteLinks.parse("https://web-dilarion.eibstratoc.com/guest-invite/$tok"))
         assertEquals(tok, GuestInviteLinks.parse(" https://dilarion.xyz/guest-invite/$tok/ "))
         assertEquals(tok, GuestInviteLinks.parse("dilarion://guest-invite/$tok"))
     }
