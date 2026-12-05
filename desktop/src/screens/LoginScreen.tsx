@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { login, requestPasswordReset, sendResetEmailCode, signUp, resetWithRecoveryCode, activateAccount, loginOrganization, loginRequestStatus, loginRequestMasterToken, loginRequestCancel, LoginApprovalRequired } from '../services/api';
 import OnboardingScreen from './OnboardingScreen';
-import { userMessage } from '../services/errors';
+import { userMessage, errorDetail } from '../services/errors';
 
 interface Props {
   onLogin: (token: string, username: string) => void;
@@ -195,7 +195,9 @@ export default function LoginScreen({ onLogin, onBack, initialView = 'login', no
           return;
         }
       } catch {}
-      setError(userMessage(err, err?.message || 'Invalid username or token. Please check your details and try again.'));
+      const friendly = userMessage(err, err?.message || 'Invalid username or token. Please check your details and try again.');
+      const detail = errorDetail(err);
+      setError(detail && !friendly.includes(detail) ? `${friendly} (Details: ${detail})` : friendly);
     } finally {
       setLoading(false);
     }

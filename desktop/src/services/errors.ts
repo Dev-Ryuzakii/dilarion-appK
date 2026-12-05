@@ -48,3 +48,12 @@ export function userMessage(err: unknown, fallback: string): string {
 
   return fallback;
 }
+
+/** The raw reason behind an error, short enough to show under a friendly
+ * message ("Details: …") so a failure on someone's machine can be reported
+ * instead of guessed at. Tauri's HTTP plugin rejects with plain strings, which
+ * have no .message, so those are covered too. */
+export function errorDetail(err: unknown): string {
+  const raw = typeof err === 'string' ? err : (err as any)?.message ?? (() => { try { return JSON.stringify(err); } catch { return String(err); } })();
+  return String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+}

@@ -5,7 +5,7 @@ import { platformName } from '../services/platform';
 import { generateKeyPair } from '../services/crypto';
 import { saveKeypair } from '../services/keys';
 import { linkStart, linkStatus } from '../services/api';
-import { userMessage } from '../services/errors';
+import { errorDetail, userMessage } from '../services/errors';
 
 interface Props {
   onLinked: (token: string, username: string) => void;
@@ -87,7 +87,8 @@ export default function LinkDeviceScreen({ onLinked, onUsePassword, onActivate }
       } catch (e: any) {
         if (!cancelled) {
           clearTimeout(startTimeout);
-          setError(userMessage(e, "Couldn't generate a link code. Please try again in a moment."));
+          const detail = errorDetail(e);
+          setError(userMessage(e, "Couldn't generate a link code. Please try again in a moment.") + (detail ? ` (Details: ${detail})` : ''));
           setPhase('error');
         }
       }

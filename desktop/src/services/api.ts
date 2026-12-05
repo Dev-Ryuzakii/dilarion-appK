@@ -266,7 +266,11 @@ export async function linkStart(publicKey: string, platform: string, deviceName:
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ public_key: publicKey, platform, device_name: deviceName }),
   });
-  if (!res.ok) throw new Error('Failed to start device link');
+  if (!res.ok) {
+    let detail = '';
+    try { const b = await res.json(); detail = typeof b?.detail === 'string' ? `: ${b.detail}` : ''; } catch {}
+    throw new Error(`Failed to start device link (HTTP ${res.status}${detail})`);
+  }
   return res.json();
 }
 
