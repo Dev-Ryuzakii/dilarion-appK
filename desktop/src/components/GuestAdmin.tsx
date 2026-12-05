@@ -4,7 +4,7 @@ import { gs, GuestBadge } from './OrgGuests';
 import { userMessage } from '../services/errors';
 import {
   createGuestInvite, getGuestOptions, getOutboundGuests, listGuestInvites, listGuests, revokeGuest,
-  revokeGuestInvite, setGuestPolicy, updateGuest,
+  revokeGuestInvite, setGuestPolicy, updateGuest, updateGuestInvite,
   type DirectoryMode, type GuestGrants, type GuestInvite, type GuestMember, type GuestOptions, type OutboundGuests,
 } from '../services/guests';
 
@@ -194,19 +194,71 @@ export default function GuestAdminModal({ token, onClose }: { token: string; onC
   );
 }
 
+type InviteForm = { label: string; uses: 'single' | 'multi'; expires: string; email: string; days: string };
+
+const EXPIRY_OPTIONS: [string, string][] = [['24', 'In 1 day'], ['168', 'In 7 days'], ['720', 'In 30 days'], ['', 'Never']];
+const ACCESS_OPTIONS: [string, string][] = [['', 'Until you remove it'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', '1 year']];
+
+function directorySummary(g: GuestGrants): string {
+  switch (g.directory.mode) {
+    case 'everyone': return 'Everyone in the organization';
+    case 'departments': return `Departments: ${g.directory.departments.join(', ') || 'none picked'}${g.directory.user_ids.length ? ` + ${g.directory.user_ids.length} people` : ''}`;
+    case 'users': return `${g.directory.user_ids.length} specific people`;
+    default: return 'Nobody (people they are added with only)';
+  }
+}
+
+function accessLabel(days: number | null): string {
+  if (!days) return 'Until you remove it';
+  return ACCESS_OPTIONS.find(([v]) => v === String(days))?.[1] ?? `${days} days`;
+}
+
 function InvitesTab({ token, options }: { token: string; options: GuestOptions }) {
   const [invites, setInvites] = useState<GuestInvite[]>([]);
-  const [creating, setCreating] = useState(false);
+  // 'list' | a new invite being made | an invite being looked at or edited
+  const [mode, setMode] = useState<'list' | 'create' | 'view' | 'edit'>('list');
+  const [current, setCurrent] = useState<GuestInvite | null>(null);
   const [grants, setGrants] = useState<GuestGrants>(options.defaults ?? DEFAULT_GRANTS);
   const [roleId, setRoleId] = useState<number | null>(null);
-  const [form, setForm] = useState({ label: '', uses: 'single', expires: '168', email: '', days: '' });
-  const [created, setCreated] = useState<GuestInvite | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [form, setForm] = useState<InviteForm>({ label: '', uses: 'single', expires: '168', email: '', days: '' });
+  const [justCreated, setJustCreated] = useState(false);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const reload = () => listGuestInvites(token).then(setInvites).catch(e => setError(userMessage(e, "Couldn't load invites.")));
+  const reload = () => listGuestInvites(token).then(list => {
+    setInvites(list);
+    setCurrent(c => (c ? list.find(i => i.id === c.id) ?? c : c));
+  }).catch(e => setError(userMessage(e, "Couldn't load invites.")));
   useEffect(() => { reload(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [token]);
+
+  function startCreate() {
+    setGrants(options.defaults ?? DEFAULT_GRANTS);
+    setRoleId(null);
+    setForm({ label: '', uses: 'single', expires: '168', email: '', days: '' });
+    setError('');
+    setMode('create');
+  }
+
+  function view(inv: GuestInvite) {
+    setCurrent(inv);
+    setJustCreated(false);
+    setError('');
+    setMode('view');
+  }
+
+  function startEdit(inv: GuestInvite) {
+    setCurrent(inv);
+    setGrants(inv.grants);
+    setRoleId(inv.role?.id ?? null);
+    // 'keep' leaves the expiry as it is; the other choices count from now.
+    setForm({
+      label: inv.label ?? '', uses: inv.max_uses === 1 ? 'single' : 'multi', expires: 'keep',
+      email: inv.target_email ?? '', days: inv.membership_days ? String(inv.membership_days) : '',
+    });
+    setError('');
+    setMode('edit');
+  }
 
   async function create() {
     setBusy(true);
@@ -221,8 +273,9 @@ function InvitesTab({ token, options }: { token: string; options: GuestOptions }
         role_id: roleId,
         grants,
       });
-      setCreated(inv);
-      setCreating(false);
+      setCurrent(inv);
+      setJustCreated(true);
+      setMode('view');
       reload();
     } catch (e) {
       setError(userMessage(e, "Couldn't create the invite."));
@@ -231,13 +284,53 @@ function InvitesTab({ token, options }: { token: string; options: GuestOptions }
     }
   }
 
-  function copy(text: string) {
-    navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  async function saveEdit() {
+    if (!current) return;
+    setBusy(true);
+    setError('');
+    try {
+      const inv = await updateGuestInvite(token, current.id, {
+        label: form.label.trim(),
+        max_uses: form.uses === 'single' ? 1 : null,
+        ...(form.expires === 'keep' ? {} : { expires_in_hours: form.expires ? Number(form.expires) : null }),
+        target_email: form.email.trim(),
+        membership_days: form.days ? Number(form.days) : null,
+        ...(roleId ? { role_id: roleId } : {}),
+        grants,
+      });
+      setCurrent(inv);
+      setJustCreated(false);
+      setMode('view');
+      reload();
+    } catch (e) {
+      setError(userMessage(e, "Couldn't save the invite."));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  if (creating) {
+  async function revoke(inv: GuestInvite) {
+    try { await revokeGuestInvite(token, inv.id); reload(); } catch (e) { setError(userMessage(e, "Couldn't revoke.")); }
+  }
+
+  function copy(inv: GuestInvite) {
+    if (!inv.web_link) return;
+    navigator.clipboard?.writeText(inv.web_link).then(() => { setCopiedId(inv.id); setTimeout(() => setCopiedId(null), 1500); });
+  }
+
+  if (mode === 'create' || mode === 'edit') {
+    const editing = mode === 'edit' && current;
+    const expiryOptions: [string, string][] = editing
+      ? [['keep', current!.expires_at ? `Keep (expires ${fmtDate(current!.expires_at)})` : 'Keep (never expires)'], ...EXPIRY_OPTIONS]
+      : EXPIRY_OPTIONS;
     return (
       <>
+        {editing && (
+          <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+            Edit {current!.label || `Invite #${current!.id}`}
+            <div style={{ ...gs.muted, fontWeight: 400 }}>The link stays the same. People who already joined keep their own access; change theirs under Guests.</div>
+          </div>
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={gs.label}>Name (for you)</div>
@@ -253,20 +346,84 @@ function InvitesTab({ token, options }: { token: string; options: GuestOptions }
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={gs.label}>Link expires</div>
-            <Select value={form.expires} onChange={expires => setForm(f => ({ ...f, expires }))}
-                    options={[['24', 'In 1 day'], ['168', 'In 7 days'], ['720', 'In 30 days'], ['', 'Never']]} />
+            <Select value={form.expires} onChange={expires => setForm(f => ({ ...f, expires }))} options={expiryOptions} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={gs.label}>Guest access lasts</div>
-            <Select value={form.days} onChange={days => setForm(f => ({ ...f, days }))}
-                    options={[['', 'Until you remove it'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', '1 year']]} />
+            <Select value={form.days} onChange={days => setForm(f => ({ ...f, days }))} options={ACCESS_OPTIONS} />
           </div>
         </div>
         <GrantEditor value={grants} onChange={setGrants} options={options} roleId={roleId} onRoleChange={setRoleId} />
         {error && <div style={gs.error}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button style={gs.ghostBtn} onClick={() => setCreating(false)}>Cancel</button>
-          <button style={gs.primaryBtn} onClick={create} disabled={busy}>{busy ? 'Creating…' : 'Create invite link'}</button>
+          <button style={gs.ghostBtn} onClick={() => setMode(editing ? 'view' : 'list')}>Cancel</button>
+          {editing
+            ? <button style={gs.primaryBtn} onClick={saveEdit} disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+            : <button style={gs.primaryBtn} onClick={create} disabled={busy}>{busy ? 'Creating…' : 'Create invite link'}</button>}
+        </div>
+      </>
+    );
+  }
+
+  if (mode === 'view' && current) {
+    const inv = current;
+    const g = inv.grants;
+    const yes = (b: boolean) => (b ? 'Yes' : 'No');
+    const rows: [string, string][] = [
+      ['Link works', inv.max_uses === 1 ? 'Once' : inv.max_uses ? `Up to ${inv.max_uses} people` : 'For anyone with the link'],
+      ['Used', `${inv.use_count}${inv.max_uses ? ` of ${inv.max_uses}` : ''}`],
+      ['Link expires', inv.expires_at ? fmtDate(inv.expires_at) : 'Never'],
+      ['Only for', inv.target_email || inv.target_phone || 'Anyone with the link'],
+      ['Guest access lasts', accessLabel(inv.membership_days)],
+      ['Role', inv.role?.name ?? 'Guest'],
+      ['Can see and contact', directorySummary(g)],
+      ['Direct messages', yes(g.dm)],
+      ['Calls', yes(g.calls)],
+      ['Start meetings', yes(g.start_meetings)],
+      ['Broadcasts', yes(g.broadcast_receive)],
+      ['Groups', `${g.groups.group_ids.length} added${g.groups.join_public_channels ? ' · can join public channels' : ''}${g.groups.create ? ' · can create' : ''}`],
+      ['Files (Drive)', g.drive === 'none' ? 'No access' : g.drive === 'shared' ? 'Only files shared with them' : 'Like a member'],
+      ['Whiteboard', g.whiteboard === 'none' ? 'No access' : g.whiteboard === 'view' ? 'View' : 'View and edit'],
+      ['Dilarion AI', yes(g.ai)],
+      ['Created', fmtDate(inv.created_at)],
+    ];
+    return (
+      <>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>{inv.label || `Invite #${inv.id}`}</div>
+          <span style={{ ...gs.muted, fontWeight: 600, color: inv.usable ? '#15803d' : 'var(--text-secondary)' }}>
+            {inv.revoked ? 'Revoked' : inv.usable ? 'Active' : 'No longer usable'}
+          </span>
+        </div>
+        <div style={{ ...gs.row, flexDirection: 'column', alignItems: 'stretch', borderColor: justCreated ? 'var(--accent)' : 'var(--border-color)' }}>
+          {justCreated && <div style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-primary)' }}>Invite link ready.</div>}
+          {inv.web_link ? (
+            <>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <code style={{ flex: 1, fontSize: '0.76rem', wordBreak: 'break-all', color: 'var(--text-secondary)' }}>{inv.web_link}</code>
+                <button style={gs.primaryBtn} onClick={() => copy(inv)}>{copiedId === inv.id ? 'Copied' : 'Copy link'}</button>
+              </div>
+              <div style={gs.muted}>Send it to someone in another organization. They open it in Dilarion while signed in to their own account.</div>
+            </>
+          ) : (
+            <div style={gs.muted}>This invite was created before links could be shown again, so its link can't be copied. Create a new invite if you need to send it again.</div>
+          )}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(140px, auto) 1fr', gap: '6px 14px', fontSize: '0.82rem' }}>
+          {rows.map(([k, v]) => (
+            <div key={k} style={{ display: 'contents' }}>
+              <span style={gs.muted}>{k}</span>
+              <span style={{ color: 'var(--text-primary)' }}>{v}</span>
+            </div>
+          ))}
+        </div>
+        {error && <div style={gs.error}>{error}</div>}
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <button style={gs.ghostBtn} onClick={() => { setMode('list'); setJustCreated(false); }}>Back</button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {inv.usable && <button style={gs.dangerBtn} onClick={() => revoke(inv)}>Revoke</button>}
+            {!inv.revoked && <button style={gs.primaryBtn} onClick={() => startEdit(inv)}>Edit settings</button>}
+          </div>
         </div>
       </>
     );
@@ -274,23 +431,13 @@ function InvitesTab({ token, options }: { token: string; options: GuestOptions }
 
   return (
     <>
-      {created?.web_link && (
-        <div style={{ ...gs.row, flexDirection: 'column', alignItems: 'stretch', borderColor: 'var(--accent)' }}>
-          <div style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-primary)' }}>Invite link ready. Copy it now: it won't be shown again.</div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <code style={{ flex: 1, fontSize: '0.76rem', wordBreak: 'break-all', color: 'var(--text-secondary)' }}>{created.web_link}</code>
-            <button style={gs.primaryBtn} onClick={() => copy(created.web_link!)}>{copied ? 'Copied' : 'Copy'}</button>
-          </div>
-          <div style={gs.muted}>Send it to someone in another organization. They open it in Dilarion while signed in to their own account.</div>
-        </div>
-      )}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={gs.muted}>{invites.length === 0 ? 'No invite links yet.' : `${invites.filter(i => i.usable).length} active link(s)`}</div>
-        <button style={gs.primaryBtn} onClick={() => { setCreated(null); setCreating(true); }}>New invite link</button>
+        <button style={gs.primaryBtn} onClick={startCreate}>New invite link</button>
       </div>
       {error && <div style={gs.error}>{error}</div>}
       {invites.map(inv => (
-        <div key={inv.id} style={{ ...gs.row, opacity: inv.usable ? 1 : 0.55 }}>
+        <div key={inv.id} style={{ ...gs.row, opacity: inv.usable ? 1 : 0.55, cursor: 'pointer' }} onClick={() => view(inv)}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--text-primary)' }}>{inv.label || `Invite #${inv.id}`}</div>
             <div style={gs.muted}>
@@ -300,11 +447,10 @@ function InvitesTab({ token, options }: { token: string; options: GuestOptions }
               {inv.revoked ? ' · revoked' : !inv.usable ? ' · no longer usable' : ''}
             </div>
           </div>
-          {inv.usable && (
-            <button style={gs.dangerBtn} onClick={async () => {
-              try { await revokeGuestInvite(token, inv.id); reload(); } catch (e) { setError(userMessage(e, "Couldn't revoke.")); }
-            }}>Revoke</button>
+          {inv.usable && inv.web_link && (
+            <button style={gs.ghostBtn} onClick={e => { e.stopPropagation(); copy(inv); }}>{copiedId === inv.id ? 'Copied' : 'Copy link'}</button>
           )}
+          <button style={gs.ghostBtn} onClick={e => { e.stopPropagation(); view(inv); }}>View</button>
         </div>
       ))}
     </>

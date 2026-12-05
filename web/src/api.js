@@ -61,6 +61,8 @@ export const getGuestOptions = (token) => request('/organization/guest-options',
 export const getGuestInvites = (token) => request('/organization/guest-invites', { headers: auth(token) })
 export const createGuestInvite = (token, payload) => request('/organization/guest-invites', { method: 'POST', headers: auth(token), body: JSON.stringify(payload) })
 export const revokeGuestInvite = (token, id) => fetchNoContent(`/organization/guest-invites/${id}`, token)
+// Only the fields sent change; the link stays the same.
+export const updateGuestInvite = (token, id, payload) => request(`/organization/guest-invites/${id}`, { method: 'PATCH', headers: auth(token), body: JSON.stringify(payload) })
 export const getGuests = (token) => request('/organization/guests', { headers: auth(token) })
 export const updateGuest = (token, id, payload) => request(`/organization/guests/${id}`, { method: 'PATCH', headers: auth(token), body: JSON.stringify(payload) })
 export const revokeGuest = (token, id) => fetchNoContent(`/organization/guests/${id}`, token)
