@@ -45,6 +45,11 @@ export function captureMeetingLinkFromLocation(): void {
   try { window.history.replaceState({}, '', '/'); } catch { /* ignore */ }
 }
 
+/** Keep a meeting code until the home screen opens it (desktop deep links). */
+export function rememberMeetingCode(code: string): void {
+  try { sessionStorage.setItem(PENDING_KEY, code); } catch { /* storage off */ }
+}
+
 /** The code a /meet link left behind, once. */
 export function takePendingMeetingCode(): string | null {
   try {

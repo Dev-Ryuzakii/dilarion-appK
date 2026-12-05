@@ -194,7 +194,7 @@ export async function setGuestPolicy(token: string, allow: boolean): Promise<voi
 }
 
 // ── Invite links opened in the browser build ──
-// https://web.dilarion.xyz/guest-invite/<token> loads the web app. The token
+// https://web-dilarion.eibstratoc.com/guest-invite/<token> loads the web app. The token
 // waits in sessionStorage through the sign-in screen, then the home screen
 // opens the accept dialog.
 
@@ -208,6 +208,11 @@ export function captureGuestInviteFromLocation(): void {
   if (!m) return;
   try { sessionStorage.setItem(PENDING_INVITE_KEY, m[1]); } catch { /* storage off */ }
   try { window.history.replaceState({}, '', '/'); } catch { /* ignore */ }
+}
+
+/** Keep an invite token until the home screen opens it (desktop deep links). */
+export function rememberGuestInvite(token: string): void {
+  try { sessionStorage.setItem(PENDING_INVITE_KEY, token); } catch { /* storage off */ }
 }
 
 /** The invite token a /guest-invite visit left behind, once. */
