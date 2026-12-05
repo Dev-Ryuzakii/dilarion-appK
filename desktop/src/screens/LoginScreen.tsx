@@ -594,6 +594,9 @@ export default function LoginScreen({ onLogin, onBack, initialView = 'login', no
             value={username}
             onChange={e => setUsername(e.target.value)}
             autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
           />
 
@@ -605,6 +608,9 @@ export default function LoginScreen({ onLogin, onBack, initialView = 'login', no
               value={userToken}
               onChange={e => setUserToken(e.target.value)}
               autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
             />
             <button
