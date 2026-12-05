@@ -100,11 +100,15 @@ export async function login(username: string, token: string): Promise<unknown> {
     }),
   });
   if (!res.ok) {
-    let detail = 'Invalid username or token';
+    // Keep the real reason: a proxy error page (502/504 HTML) used to be
+    // shown as "Invalid username or token", hiding what actually failed.
+    let detail = res.status === 401 ? 'Invalid username or token' : `Sign-in failed (HTTP ${res.status})`;
     try {
       const body = await res.json();
       detail = body.detail || body.message || detail;
     } catch {}
+    // No .status on purpose: userMessage() would turn a 401 here into
+    // "Your session expired", which is wrong on the sign-in screen.
     throw new Error(detail);
   }
   return res.json();
