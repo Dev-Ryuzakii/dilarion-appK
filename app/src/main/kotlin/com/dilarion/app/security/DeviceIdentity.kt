@@ -5,7 +5,7 @@ import android.os.Build
 import java.util.UUID
 
 /**
- * Stable per-install device id sent on login so the server can keep one
+ * Stable per-phone device id sent on login so the server can keep one
  * signed-in phone per account and name the phone in security alerts. Kept
  * in its own prefs file so signing out (which clears the session store)
  * doesn't make this phone look like a new device.
@@ -17,9 +17,24 @@ object DeviceIdentity {
     fun id(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.getString(KEY_ID, null)?.let { return it }
-        val fresh = UUID.randomUUID().toString()
+        val fresh = stableId(context) ?: UUID.randomUUID().toString()
         prefs.edit().putString(KEY_ID, fresh).apply()
         return fresh
+    }
+
+    /**
+     * Uninstalling wipes the prefs above, so a random id made every reinstall
+     * look like a new phone (approval prompt, old session left behind).
+     * ANDROID_ID stays the same for this app on this phone across reinstalls
+     * (Android 8+, same signing key) and changes on another phone or after a
+     * factory reset. It is hashed so the raw value never leaves the phone.
+     */
+    private fun stableId(context: Context): String? {
+        val raw = runCatching {
+            android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull()
+        if (raw.isNullOrBlank() || raw == "9774d56d682e549c") return null // known bad value on old emulators
+        return UUID.nameUUIDFromBytes("dilarion-device:$raw".toByteArray()).toString()
     }
 
     /**

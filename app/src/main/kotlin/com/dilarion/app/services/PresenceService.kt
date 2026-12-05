@@ -66,7 +66,8 @@ class PresenceService @Inject constructor(
     /** This install's id - the same one the WebSocket connects with. */
     val deviceId: String by lazy {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
+        // New installs share the login's id so the server sees one device.
+        prefs.getString(KEY_DEVICE_ID, null) ?: com.dilarion.app.security.DeviceIdentity.id(context).also {
             prefs.edit().putString(KEY_DEVICE_ID, it).apply()
         }
     }
