@@ -37,10 +37,12 @@ export interface GuestInvite {
   grants: GuestGrants;
   membership_days: number | null;
   created_at: string | null;
-  /** Only in the create response: shown once. */
+  /** Only in the create response. */
   token?: string;
-  link?: string;
-  web_link?: string;
+  /** The link, for the host's admins. Null on invites made before links were kept. */
+  link?: string | null;
+  web_link?: string | null;
+  link_available?: boolean;
 }
 
 export interface GuestMember {
@@ -152,6 +154,13 @@ export interface InviteCreateBody {
 
 export async function createGuestInvite(token: string, body: InviteCreateBody): Promise<GuestInvite> {
   return call(token, '/organization/guest-invites', { method: 'POST', body: JSON.stringify(body) }, "Couldn't create the invite");
+}
+
+/** Only the fields present change; the link stays the same. */
+export type InviteUpdateBody = Partial<Omit<InviteCreateBody, 'grants'>> & { grants?: GuestGrants };
+
+export async function updateGuestInvite(token: string, id: number, body: InviteUpdateBody): Promise<GuestInvite> {
+  return call(token, `/organization/guest-invites/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, "Couldn't save the invite");
 }
 
 export async function revokeGuestInvite(token: string, id: number): Promise<void> {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import logoUrl from '../logo.jpg'
 import { parseStaffSheet, downloadStaffTemplate } from './staffSheet'
-import { forgotOrganizationPassword, getOrganization, getOrganizationUsers, inviteOrganizationStaff, loginOrganization, resendStaffInvite, resendStaffInvites, resetOrganizationPassword, resetStaffLogin, submitOrganization, getOrgStaffPrivileges, setStaffPrivileges, sendOrgBroadcast, getOrgBroadcasts, getOrgDeletionRequests, approveOrgDeletion, denyOrgDeletion, getOrgResetRequests, approveOrgReset, denyOrgReset, getPermissionCatalog, getOrgRoles, createOrgRole, updateOrgRole, deleteOrgRole, getMemberRoles, assignMemberRole, getGroupPolicies, setGroupPolicy, getGuestOptions, getGuestInvites, createGuestInvite, revokeGuestInvite, getGuests, updateGuest, revokeGuest, getOutboundGuests, setGuestPolicy } from './api'
+import { forgotOrganizationPassword, getOrganization, getOrganizationUsers, inviteOrganizationStaff, loginOrganization, resendStaffInvite, resendStaffInvites, resetOrganizationPassword, resetStaffLogin, submitOrganization, getOrgStaffPrivileges, setStaffPrivileges, sendOrgBroadcast, getOrgBroadcasts, getOrgDeletionRequests, approveOrgDeletion, denyOrgDeletion, getOrgResetRequests, approveOrgReset, denyOrgReset, getPermissionCatalog, getOrgRoles, createOrgRole, updateOrgRole, deleteOrgRole, getMemberRoles, assignMemberRole, getGroupPolicies, setGroupPolicy, getGuestOptions, getGuestInvites, createGuestInvite, updateGuestInvite, revokeGuestInvite, getGuests, updateGuest, revokeGuest, getOutboundGuests, setGuestPolicy } from './api'
 // Installers are served from file storage (e.g. a public Afribase bucket) set
 // in VITE_DOWNLOAD_BASE.
 // Empty = same folder as the site, for local testing.
@@ -528,36 +528,69 @@ function GuestAccessModal({ token,guest,options,onClose,onSaved,onRevoke }){
   </form></div>
 }
 
-function NewGuestInviteModal({ token,options,onClose,onCreated }){
-  const [form,setForm]=useState({label:'',uses:'single',expires:'168',email:'',days:''})
-  const [grants,setGrants]=useState(options.defaults); const [roleId,setRoleId]=useState(null)
-  const [state,setState]=useState({busy:false,error:''}); const [created,setCreated]=useState(null); const [copied,setCopied]=useState('')
+const INVITE_ACCESS_LABELS={'':'Until you remove it','7':'7 days','30':'30 days','90':'90 days','365':'1 year'}
+
+/** Create a guest invite, or look at / copy / edit one made earlier. */
+function GuestInviteModal({ token,options,invite,onClose,onChanged }){
+  const [current,setCurrent]=useState(invite||null)
+  const [mode,setMode]=useState(invite?'view':'form')
+  const [justCreated,setJustCreated]=useState(false)
+  const formFrom=(inv)=>inv?{label:inv.label||'',uses:inv.max_uses===1?'single':'multi',expires:'keep',email:inv.target_email||'',days:inv.membership_days?String(inv.membership_days):''}:{label:'',uses:'single',expires:'168',email:'',days:''}
+  const [form,setForm]=useState(formFrom(invite))
+  const [grants,setGrants]=useState(invite?invite.grants:options.defaults); const [roleId,setRoleId]=useState(invite?.role?.id??null)
+  const [state,setState]=useState({busy:false,error:''}); const [copied,setCopied]=useState('')
   const f=(k)=>(e)=>setForm({...form,[k]:e.target.value})
-  const submit=async(e)=>{e.preventDefault();setState({busy:true,error:''});try{const inv=await createGuestInvite(token,{label:form.label.trim()||undefined,max_uses:form.uses==='single'?1:null,expires_in_hours:form.expires?Number(form.expires):null,target_email:form.email.trim()||undefined,membership_days:form.days?Number(form.days):null,role_id:roleId,grants});setCreated(inv);setState({busy:false,error:''});onCreated()}catch(err){setState({busy:false,error:err.message})}}
+  const editing=mode==='form'&&!!current
+  const startEdit=()=>{setForm(formFrom(current));setGrants(current.grants);setRoleId(current.role?.id??null);setState({busy:false,error:''});setMode('form')}
+  const submit=async(e)=>{e.preventDefault();setState({busy:true,error:''});try{
+    let inv
+    if(editing){inv=await updateGuestInvite(token,current.id,{label:form.label.trim(),max_uses:form.uses==='single'?1:null,...(form.expires==='keep'?{}:{expires_in_hours:form.expires?Number(form.expires):null}),target_email:form.email.trim(),membership_days:form.days?Number(form.days):null,...(roleId?{role_id:roleId}:{}),grants});setJustCreated(false)}
+    else{inv=await createGuestInvite(token,{label:form.label.trim()||undefined,max_uses:form.uses==='single'?1:null,expires_in_hours:form.expires?Number(form.expires):null,target_email:form.email.trim()||undefined,membership_days:form.days?Number(form.days):null,role_id:roleId,grants});setJustCreated(true)}
+    setCurrent(inv);setMode('view');setState({busy:false,error:''});onChanged&&onChanged()
+  }catch(err){setState({busy:false,error:err.message})}}
   const copy=(text,key)=>navigator.clipboard?.writeText(text).then(()=>{setCopied(key);setTimeout(()=>setCopied(''),1500)})
-  if(created)return <div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><div className="modal">
-    <div className="modal-head"><div><span className="kicker">INVITE LINK READY</span><h2>{created.label||'Guest invite'}</h2><p>Send this to the person you want to invite. It is shown once: copy it now.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close"/></button></div>
-    {[['web_link','Web link (opens the app)'],['link','App link']].map(([k,l])=>created[k]&&<div className="link-box" key={k}><small>{l}</small><code>{created[k]}</code><button type="button" className="button small outline" onClick={()=>copy(created[k],k)}>{copied===k?'Copied':'Copy'}</button></div>)}
-    <div className="modal-actions"><button type="button" className="button primary" onClick={onClose}>Done</button></div></div></div>
+  if(mode==='view'&&current){
+    const g=current.grants||{}; const yes=(b)=>b?'Yes':'No'
+    const rows=[
+      ['Link works',current.max_uses===1?'Once':current.max_uses?`Up to ${current.max_uses} people`:'For anyone with the link'],
+      ['Used',`${current.use_count}${current.max_uses?` of ${current.max_uses}`:''}`],
+      ['Link expires',current.expires_at?new Date(current.expires_at.endsWith('Z')?current.expires_at:current.expires_at+'Z').toLocaleString():'Never'],
+      ['Only for',current.target_email||current.target_phone||'Anyone with the link'],
+      ['Guest access lasts',INVITE_ACCESS_LABELS[current.membership_days?String(current.membership_days):'']||`${current.membership_days} days`],
+      ['Role',current.role?.name||'Guest'],
+      ['Access',accessSummary(g)],
+      ['Direct messages',yes(g.dm)],['Calls',yes(g.calls)],['Start meetings',yes(g.start_meetings)],['Broadcasts',yes(g.broadcast_receive)],
+      ['Files (Drive)',g.drive==='none'?'No access':g.drive==='shared'?'Only files shared with them':'Like a member'],
+      ['Whiteboard',g.whiteboard==='none'?'No access':g.whiteboard==='view'?'View':'View and edit'],
+      ['Dilarion AI',yes(g.ai)],
+    ]
+    return <div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><div className="modal">
+      <div className="modal-head"><div><span className="kicker">{justCreated?'INVITE LINK READY':'GUEST INVITE'}</span><h2>{current.label||`Invite #${current.id}`}</h2><p>{current.revoked?'This link was revoked. Nobody new can join with it.':current.usable?'Send this link to the person you want to invite. You can come back here to copy it again.':'This link can no longer be used.'}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close"/></button></div>
+      {current.web_link||current.link
+        ?[['web_link','Web link (opens the app)'],['link','App link']].map(([k,l])=>current[k]&&<div className="link-box" key={k}><small>{l}</small><code>{current[k]}</code><button type="button" className="button small outline" onClick={()=>copy(current[k],k)}>{copied===k?'Copied':'Copy'}</button></div>)
+        :<div className="form-error">This invite was created before links could be shown again, so its link can't be copied. Create a new invite if you need to send it again.</div>}
+      <div className="invite-details">{rows.map(([k,v])=><div key={k}><small>{k}</small><span>{v}</span></div>)}</div>
+      <div className="modal-actions"><button type="button" className="button ghost" onClick={onClose}>Close</button>{!current.revoked&&<button type="button" className="button primary" onClick={startEdit}>Edit settings</button>}</div></div></div>
+  }
   return <div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><form className="modal" onSubmit={submit}>
-    <div className="modal-head"><div><span className="kicker">INVITE A GUEST</span><h2>New guest invite link</h2><p>Someone from another organization joins as a guest with the access you set here. You can change it any time.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close"/></button></div>
+    <div className="modal-head"><div><span className="kicker">{editing?'EDIT INVITE':'INVITE A GUEST'}</span><h2>{editing?(current.label||`Invite #${current.id}`):'New guest invite link'}</h2><p>{editing?'The link stays the same. People who already joined keep their own access; change theirs under Guests.':'Someone from another organization joins as a guest with the access you set here. You can change it any time.'}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close"/></button></div>
     <div className="grant-row">
       <Field label="Name (for you)" value={form.label} onChange={f('label')} placeholder="e.g. Contractors from Acme"/>
       <Field label="Only for this email (optional)" type="email" value={form.email} onChange={f('email')} placeholder="name@company.com"/>
       <label className="field"><span>Link works</span><select className="role-select" value={form.uses} onChange={f('uses')}><option value="single">Once</option><option value="multi">For anyone with the link</option></select></label>
-      <label className="field"><span>Link expires</span><select className="role-select" value={form.expires} onChange={f('expires')}><option value="24">In 1 day</option><option value="168">In 7 days</option><option value="720">In 30 days</option><option value="">Never</option></select></label>
+      <label className="field"><span>Link expires</span><select className="role-select" value={form.expires} onChange={f('expires')}>{editing&&<option value="keep">{current.expires_at?`Keep (expires ${new Date(current.expires_at.endsWith('Z')?current.expires_at:current.expires_at+'Z').toLocaleDateString()})`:'Keep (never expires)'}</option>}<option value="24">In 1 day</option><option value="168">In 7 days</option><option value="720">In 30 days</option><option value="">Never</option></select></label>
       <label className="field"><span>Guest access lasts</span><select className="role-select" value={form.days} onChange={f('days')}><option value="">Until you remove it</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
     </div>
     <GrantEditor value={grants} onChange={setGrants} options={options} roleId={roleId} onRoleChange={setRoleId}/>
     {state.error&&<div className="form-error">{state.error}</div>}
-    <div className="modal-actions"><button type="button" className="button ghost" onClick={onClose}>Cancel</button><button className="button primary" disabled={state.busy}>{state.busy?'Creating…':'Create invite link'}</button></div>
+    <div className="modal-actions"><button type="button" className="button ghost" onClick={()=>editing?setMode('view'):onClose()}>Cancel</button><button className="button primary" disabled={state.busy}>{state.busy?(editing?'Saving…':'Creating…'):(editing?'Save changes':'Create invite link')}</button></div>
   </form></div>
 }
 
 function GuestsView({ token,orgName }){
   const [data,setData]=useState({options:null,guests:[],invites:[],outbound:null,loading:true,error:''})
   const [tab,setTab]=useState('guests'); const [query,setQuery]=useState(''); const [showPast,setShowPast]=useState(false)
-  const [editing,setEditing]=useState(null); const [inviting,setInviting]=useState(false); const [busy,setBusy]=useState(''); const [notice,setNotice]=useState('')
+  const [editing,setEditing]=useState(null); const [inviting,setInviting]=useState(false); const [viewing,setViewing]=useState(null); const [copiedInvite,setCopiedInvite]=useState(null); const [busy,setBusy]=useState(''); const [notice,setNotice]=useState('')
   const load=()=>Promise.all([getGuestOptions(token),getGuests(token),getGuestInvites(token),getOutboundGuests(token)]).then(([options,g,i,outbound])=>setData({options,guests:g.guests||[],invites:i.invites||[],outbound,loading:false,error:''})).catch(e=>setData(d=>({...d,loading:false,error:e.message})))
   useEffect(()=>{load()},[token])
   const act=async(key,fn,ok)=>{setBusy(key);setNotice('');try{await fn();if(ok)setNotice(ok);await load()}catch(e){setNotice(e.message)}finally{setBusy('')}}
@@ -577,15 +610,16 @@ function GuestsView({ token,orgName }){
     {tab==='guests'&&<div className="roster-card"><div className="roster-tools"><div><h2>Guests</h2><span>People from other organizations working in {orgName||'yours'}</span></div><div className="roster-filters"><button className={`filter-chip${showPast?' on':''}`} onClick={()=>setShowPast(v=>!v)}>Show past guests</button><label className="search"><Icon name="search"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search guests"/></label><button className="button primary small" onClick={()=>{setNotice('');setInviting(true)}}><Icon name="plus" size={15}/> Invite guest</button></div></div>
       <div className="table-wrap"><table><thead><tr><th>Guest</th><th>Access</th><th>Ends</th><th>Status</th><th/></tr></thead><tbody>{guests.map(g=><tr key={g.id}><td><div className="person"><span>{(g.full_name||g.username||'?').split(' ').map(x=>x[0]).join('').slice(0,2).toUpperCase()}</span><div><strong>{g.full_name||g.username}</strong><small>@{g.username} · {g.home_organization||'another organization'}</small></div></div></td><td><small>{g.role?.name||'Guest'} · {accessSummary(g.grants)}</small></td><td>{fmtDate(g.expires_at)}</td><td><span className={`status ${guestStatus(g.status)}`}>{g.status}</span></td><td className="row-action">{g.status==='active'&&<><button className="text-button inline" onClick={()=>setEditing(g)}>Edit access</button><button className="text-button inline" disabled={busy===`r${g.id}`} onClick={()=>revoke(g)}>{busy===`r${g.id}`?'Revoking…':'Revoke'}</button></>}</td></tr>)}</tbody></table>
         {guests.length===0&&<div className="empty-state"><Icon name="globe" size={34}/><h3>{query?'No matching guests':'No guests yet'}</h3><p>{query?'Try a different search term.':'Create an invite link and send it to someone from another organization.'}</p>{!query&&<button className="button primary" onClick={()=>setInviting(true)}><Icon name="plus" size={16}/> Invite guest</button>}</div>}</div></div>}
-    {tab==='invites'&&<div className="roster-card"><div className="roster-tools"><div><h2>Invite links</h2><span>A link is shown once when you create it. Revoke it to stop new joins.</span></div><button className="button primary small" onClick={()=>{setNotice('');setInviting(true)}}><Icon name="plus" size={15}/> New invite link</button></div>
-      <div className="table-wrap"><table><thead><tr><th>Link</th><th>Used</th><th>Expires</th><th>Status</th><th/></tr></thead><tbody>{data.invites.map(inv=><tr key={inv.id}><td><strong>{inv.label||`Invite #${inv.id}`}</strong><small className="block">{inv.target_email?`Only for ${inv.target_email} · `:''}{inv.role?.name||'Guest'} · {accessSummary(inv.grants)}</small></td><td>{inv.use_count}{inv.max_uses?` / ${inv.max_uses}`:''}</td><td>{inv.expires_at?new Date(inv.expires_at).toLocaleString():'Never'}</td><td><span className={`status ${inv.usable?'active':inv.revoked?'inactive':'pending'}`}>{inv.usable?'open':inv.revoked?'revoked':'used up'}</span></td><td className="row-action">{!inv.revoked&&<button className="text-button inline" disabled={busy===`i${inv.id}`} onClick={()=>revokeInvite(inv)}>{busy===`i${inv.id}`?'Revoking…':'Revoke'}</button>}</td></tr>)}</tbody></table>
+    {tab==='invites'&&<div className="roster-card"><div className="roster-tools"><div><h2>Invite links</h2><span>Open a link to copy it again, see its settings or change them. Revoke it to stop new joins.</span></div><button className="button primary small" onClick={()=>{setNotice('');setInviting(true)}}><Icon name="plus" size={15}/> New invite link</button></div>
+      <div className="table-wrap"><table><thead><tr><th>Link</th><th>Used</th><th>Expires</th><th>Status</th><th/></tr></thead><tbody>{data.invites.map(inv=><tr key={inv.id}><td><strong>{inv.label||`Invite #${inv.id}`}</strong><small className="block">{inv.target_email?`Only for ${inv.target_email} · `:''}{inv.role?.name||'Guest'} · {accessSummary(inv.grants)}</small></td><td>{inv.use_count}{inv.max_uses?` / ${inv.max_uses}`:''}</td><td>{inv.expires_at?new Date(inv.expires_at).toLocaleString():'Never'}</td><td><span className={`status ${inv.usable?'active':inv.revoked?'inactive':'pending'}`}>{inv.usable?'open':inv.revoked?'revoked':'used up'}</span></td><td className="row-action">{inv.usable&&inv.web_link&&<button className="text-button inline" onClick={()=>navigator.clipboard?.writeText(inv.web_link).then(()=>{setCopiedInvite(inv.id);setTimeout(()=>setCopiedInvite(null),1500)})}>{copiedInvite===inv.id?'Copied':'Copy link'}</button>}<button className="text-button inline" onClick={()=>{setNotice('');setViewing(inv)}}>View</button>{!inv.revoked&&<button className="text-button inline" disabled={busy===`i${inv.id}`} onClick={()=>revokeInvite(inv)}>{busy===`i${inv.id}`?'Revoking…':'Revoke'}</button>}</td></tr>)}</tbody></table>
         {data.invites.length===0&&<div className="empty-state"><Icon name="send" size={34}/><h3>No invite links yet</h3><p>Create one to bring in a guest from another organization.</p></div>}</div></div>}
     {tab==='outbound'&&<div className="roster-card"><div className="roster-tools"><div><h2>Our staff elsewhere</h2><span>Staff of {orgName||'your organization'} who are guests in other organizations</span></div><label className="search"><Icon name="search"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search staff"/></label></div>
       <div className="policy-row"><label className="priv-check"><input type="checkbox" checked={!!out.allow_external_guest_memberships} disabled={busy==='policy'} onChange={e=>{const allow=e.target.checked;if(!allow&&!window.confirm('Stop your staff from joining other organizations as guests? Their current guest memberships stop working until you allow it again.'))return;act('policy',()=>setGuestPolicy(token,allow),allow?'Staff may join other organizations as guests.':'Staff can no longer join other organizations as guests.')}}/><span>Let our staff join other organizations as guests</span></label></div>
       <div className="table-wrap"><table><thead><tr><th>Staff member</th><th>Guest in</th><th>Since</th><th>Ends</th></tr></thead><tbody>{outbound.map(m=><tr key={`${m.user_id}-${m.organization}`}><td><div className="person"><span>{(m.full_name||m.username).split(' ').map(x=>x[0]).join('').slice(0,2).toUpperCase()}</span><div><strong>{m.full_name||m.username}</strong><small>@{m.username}</small></div></div></td><td>{m.organization}</td><td>{fmtDate(m.since)}</td><td>{fmtDate(m.expires_at)}</td></tr>)}</tbody></table>
         {outbound.length===0&&<div className="empty-state"><Icon name="users" size={34}/><h3>{query?'No matching staff':'None of your staff are guests elsewhere'}</h3><p>{query?'Try a different search term.':'When your staff accept another organization’s invite, they appear here.'}</p></div>}</div></div>}
     {editing&&<GuestAccessModal token={token} guest={editing} options={data.options} onClose={()=>setEditing(null)} onRevoke={revoke} onSaved={()=>{const name=editing.full_name||editing.username;setEditing(null);setNotice(`Saved ${name}'s access.`);load()}}/>}
-    {inviting&&<NewGuestInviteModal token={token} options={data.options} onClose={()=>setInviting(false)} onCreated={load}/>}
+    {inviting&&<GuestInviteModal token={token} options={data.options} onClose={()=>setInviting(false)} onChanged={load}/>}
+    {viewing&&<GuestInviteModal key={viewing.id} token={token} options={data.options} invite={viewing} onClose={()=>setViewing(null)} onChanged={load}/>}
   </>
 }
 
