@@ -1,5 +1,6 @@
 package com.dilarion.app.ui.screens.groups
 
+import com.dilarion.app.ui.components.MutualsRow
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
@@ -235,6 +236,7 @@ fun JoinGroupDialog(
                                 color = TextSecondary, fontSize = 12.sp,
                             )
                             p.description?.takeIf { it.isNotBlank() }?.let { Text(it, fontSize = 13.sp) }
+                            MutualsRow(p.mutuals, p.mutualCount, state.authToken)
                         }
                     }
                 }

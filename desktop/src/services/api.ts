@@ -7,7 +7,7 @@ import { apiFetch } from './apiTransport';
 import { deviceId, deviceName, resolveDeviceName } from './device';
 import { platformName } from './platform';
 
-const BASE = import.meta.env.VITE_API_BASE || 'https://apidilarion.eibstratoc.com';
+export const BASE = import.meta.env.VITE_API_BASE || 'https://apidilarion.eibstratoc.com';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1944,6 +1944,9 @@ export interface GroupInvitePreview {
   member_count: number;
   disappear_after_hours: number | null;
   already_member: boolean;
+  /** The people you know in the group (newer servers). */
+  mutual_count?: number;
+  mutuals?: import('../components/MutualsRow').MutualPerson[];
 }
 
 /** Accepts a bare code, a dilarion://join/ link or a dilarion:join: QR payload. */

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { CloseIcon } from './Icons';
+import MutualsRow from './MutualsRow';
 import { userMessage } from '../services/errors';
 import { activeOrgId, setActiveOrg, type OrgMembership } from '../services/orgContext';
 import {
@@ -325,10 +326,14 @@ export function AcceptGuestInviteModal({
             <>
               <div>
                 <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)' }}>{preview.organization.name}</div>
+                {typeof preview.member_count === 'number' && (
+                  <div style={gs.muted}>{preview.member_count} member{preview.member_count === 1 ? '' : 's'}</div>
+                )}
                 <div style={gs.muted}>
                   invites you to join as a guest. You stay a member of your own organization; switch between them from the top of the sidebar.
                 </div>
               </div>
+              <MutualsRow mutuals={preview.mutuals} count={preview.mutual_count} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.84rem', color: 'var(--text-primary)' }}>
                 <div>• You'll see and be seen by {describeDirectory(s.directory)}</div>
                 <div>• Direct messages: {s.dm ? 'yes' : 'no'} · Calls: {s.calls ? 'yes' : 'no'}</div>

@@ -23,6 +23,7 @@ import {
   updateGroup,
 } from '../services/api';
 import { CloseIcon } from './Icons';
+import MutualsRow from './MutualsRow';
 import { userMessage } from '../services/errors';
 
 // Self-service groups: any user creates and runs their own groups from the
@@ -340,6 +341,7 @@ export function JoinGroupModal({
               {preview.description && (
                 <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', whiteSpace: 'pre-wrap' }}>{preview.description}</div>
               )}
+              <MutualsRow mutuals={preview.mutuals} count={preview.mutual_count} />
             </div>
           )}
           {error && <span style={ds.error}>{error}</span>}

@@ -29,6 +29,8 @@ data class GroupManageUiState(
     val members: List<GroupMember> = emptyList(),
     val invite: GroupInvite? = null,
     val preview: GroupInvitePreview? = null,
+    /** For the faces of the people you know in a previewed group. */
+    val authToken: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
     /** Set once the group was created/joined — the screen navigates into it. */
@@ -123,7 +125,7 @@ class GroupManageViewModel @Inject constructor(
             val b = bearer() ?: return@launch
             _uiState.value = _uiState.value.copy(busy = true, error = null, preview = null)
             val resp = runCatching { apiService.previewGroupInvite(b, normalizeInviteCode(code)) }.getOrNull()
-            _uiState.value = if (resp?.isSuccessful == true) _uiState.value.copy(busy = false, preview = resp.body())
+            _uiState.value = if (resp?.isSuccessful == true) _uiState.value.copy(busy = false, preview = resp.body(), authToken = b.removePrefix("Bearer "))
             else _uiState.value.copy(busy = false, error = errorOf(resp, "That invite link is invalid or has expired."))
         }
     }

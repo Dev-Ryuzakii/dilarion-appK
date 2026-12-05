@@ -72,6 +72,10 @@ export interface InvitePreview {
   already_member: boolean;
   blocked_reason: string | null;
   summary: { directory: DirectoryMode; dm: boolean; calls: boolean; groups: string[]; drive: string; membership_days: number | null };
+  /** Newer servers: the organization's size and the people you know there. */
+  member_count?: number;
+  mutual_count?: number;
+  mutuals?: import('../components/MutualsRow').MutualPerson[];
 }
 
 export interface OutboundGuests {

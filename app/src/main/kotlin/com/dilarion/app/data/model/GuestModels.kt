@@ -38,6 +38,18 @@ data class GuestInvitePreview(
     @SerializedName("already_member") val alreadyMember: Boolean = false,
     @SerializedName("blocked_reason") val blockedReason: String? = null,
     val summary: GuestInviteSummary = GuestInviteSummary(),
+    /** Newer servers: the organization's size and the people you know there. */
+    @SerializedName("member_count") val memberCount: Int? = null,
+    @SerializedName("mutual_count") val mutualCount: Int = 0,
+    val mutuals: List<MutualPerson> = emptyList(),
+)
+
+/** Someone you know in a group or organization you're invited to. */
+data class MutualPerson(
+    val id: Int = 0,
+    val username: String = "",
+    val name: String = "",
+    @SerializedName("has_profile_picture") val hasProfilePicture: Boolean = false,
 )
 
 data class GuestInviteAccepted(val organization: OrgRef = OrgRef())
