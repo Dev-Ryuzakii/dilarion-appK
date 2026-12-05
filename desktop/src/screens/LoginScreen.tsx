@@ -175,7 +175,8 @@ export default function LoginScreen({ onLogin, onBack, initialView = 'login', no
     setError('');
     setLoading(true);
     try {
-      const data = await login(username, userToken) as Record<string, any>;
+      // Pasted tokens often carry a trailing space or newline.
+      const data = await login(username.trim(), userToken.trim()) as Record<string, any>;
       if (data.status === 'approval_required') {
         setApprovalState('pending');
         setApproval(data as LoginApprovalRequired);
