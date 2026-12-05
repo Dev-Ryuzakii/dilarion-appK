@@ -1,4 +1,5 @@
 import { ACCENT_COLORS, DARK_VARIANTS, FONT_SIZES, AppearancePrefs, loadAppearance, applyAppearance, saveAppearance } from '../theme';
+import ConfirmLogoutModal from '../components/ConfirmLogoutModal';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -1038,6 +1039,7 @@ function BioCard({ token }: { token: string }) {
 }
 
 function SettingsMainPanel({ token, username, onLogout, page }: SettingsMainProps) {
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [appearance, setAppearanceState] = useState<AppearancePrefs>(loadAppearance);
 
   function updateAppearance(patch: Partial<AppearancePrefs>) {
@@ -1967,9 +1969,12 @@ function SettingsMainPanel({ token, username, onLogout, page }: SettingsMainProp
       </>)}
 
       {/* Logout */}
+      {confirmLogout && (
+        <ConfirmLogoutModal onConfirm={() => { setConfirmLogout(false); onLogout(); }} onCancel={() => setConfirmLogout(false)} />
+      )}
       <div style={{ display: page === 'account' ? 'block' : 'none' }}>
         <button
-          onClick={onLogout}
+          onClick={() => setConfirmLogout(true)}
           style={{ width: '100%', background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 10, padding: '12px 0', fontSize: '0.9rem', fontWeight: 700, cursor: 'pointer', letterSpacing: '-0.01em', fontFamily: 'inherit' }}
         >
           Logout
@@ -2243,6 +2248,7 @@ function ChannelBrowse({ token, onClose, onJoined }: { token: string; onClose: (
 }
 
 export default function HomeScreen({ token, username, onLogout }: Props) {
+  const [confirmLogout, setConfirmLogout] = useState(false);
   // A task opened from its deadline on the calendar.
   const [openTaskId, setOpenTaskId] = useState<number | null>(null);
   // Cross-organization guests: home + guest organizations for the switcher.
@@ -4137,6 +4143,10 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
           }}
         />
       )}
+      {confirmLogout && (
+        <ConfirmLogoutModal onConfirm={() => { setConfirmLogout(false); onLogout(); }} onCancel={() => setConfirmLogout(false)} />
+      )}
+
       {showBroadcastCompose && (
         <div
           onClick={(e) => { if (e.target === e.currentTarget) setShowBroadcastCompose(false); }}
@@ -4207,7 +4217,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
           className="rail-btn rail-hide-mobile"
           style={hs.railBtn}
           title="Log out"
-          onClick={() => { if (window.confirm('Log out of Dilarion on this device?')) onLogout(); }}
+          onClick={() => setConfirmLogout(true)}
         >
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
         </button>
