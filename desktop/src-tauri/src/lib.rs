@@ -433,7 +433,23 @@ fn save_download(filename: String, data_b64: String, app_handle: tauri::AppHandl
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // One running app: a second launch (Windows/Linux hand dilarion:// links
+    // over this way) brings the main window forward and passes the link on
+    // to the deep-link plugin. Registered first, as the plugin requires.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        use tauri::Manager;
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }));
+    builder
+        // dilarion://guest-invite/<token> and dilarion://meet/<code> from the
+        // "Open in Dilarion Desktop" button on the web link page.
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())

@@ -2296,6 +2296,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const link = (e as CustomEvent<{ link?: string }>).detail?.link;
+      takePendingGuestInvite(); // handled here; don't reopen on the next mount
       if (link) setGuestInviteLink(link);
     };
     window.addEventListener(OPEN_GUEST_INVITE_EVENT, onOpen);
@@ -3181,6 +3182,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const code = (e as CustomEvent<{ joinCode?: string }>).detail?.joinCode;
+      takePendingMeetingCode(); // handled here; don't reopen on the next mount
       if (code) openLobbyForCodeRef.current(code);
     };
     window.addEventListener(OPEN_MEETING_LINK_EVENT, onOpen);
