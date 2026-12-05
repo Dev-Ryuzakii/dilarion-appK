@@ -32,6 +32,8 @@ let callEventBuffer: WsMessage[] = [];
 export type WsMessage = {
   type: string;
   data?: Record<string, any>;
+  /** Organizations of mine this event belongs to (only sent to guests). */
+  organization_ids?: number[];
 };
 
 type Listener = (msg: WsMessage) => void;

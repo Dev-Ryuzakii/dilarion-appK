@@ -65,6 +65,21 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dilarion" android:host="meet" />
             </intent-filter>
+            <!-- Guest invite links from another organization open the join dialog. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="web.dilarion.xyz" />
+                <data android:pathPrefix="/guest-invite/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dilarion" android:host="guest-invite" />
+            </intent-filter>
         </activity>
 
 

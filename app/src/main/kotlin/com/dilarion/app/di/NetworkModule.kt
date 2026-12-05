@@ -40,6 +40,8 @@ object NetworkModule {
             .addInterceptor { chain ->
                 chain.proceed(chain.request().newBuilder().header("X-Timezone", java.util.TimeZone.getDefault().id).build())
             }
+            // The active guest organization (X-Dilarion-Org) on authenticated calls.
+            .addInterceptor(com.dilarion.app.data.org.OrgContext.interceptor())
             // Base1 Watch: reports failed requests (status >= 500, network errors).
             .addInterceptor(com.afribase.watch.WatchInterceptor())
             // BODY logging writes tokens and message payloads to logcat, so

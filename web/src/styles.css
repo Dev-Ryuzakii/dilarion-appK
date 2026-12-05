@@ -500,3 +500,23 @@ tr.selected td{background:rgba(232,72,58,.06)}
 .button.outline:hover{border-color:var(--red-hot)}
 
 .verified-note{color:var(--muted,#7a6f71);font-size:12px}
+
+/* guests from other organizations */
+.grant-editor{display:grid;gap:14px;margin:6px 0 14px}
+.grant-block{display:grid;gap:10px;padding:14px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.015)}
+.grant-block h3{margin:0;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--muted);text-transform:uppercase}
+.grant-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0 12px}
+.grant-row .field{margin-bottom:10px}
+.pick-list{display:grid;gap:8px}
+.pick-list .search{width:100%}
+.pick-items{display:flex;flex-wrap:wrap;gap:6px;max-height:150px;overflow:auto;padding:2px}
+.pick-items small{color:var(--muted)}
+.muted{color:var(--muted);font-size:12.5px}
+small.block{display:block;margin-top:3px;color:var(--muted)}
+.link-box{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;padding:12px 14px;margin-bottom:10px;border-radius:14px;border:1px solid var(--line-2);background:#0a0707}
+.link-box small{grid-column:1/-1;color:var(--muted)}
+.link-box code{font-size:12.5px;word-break:break-all;color:var(--text)}
+.policy-row{padding:12px 20px 0}
+.modal-actions .spacer{flex:1}
+.button.danger-text{color:#ff8a72}
+.row-action .text-button.inline+.text-button.inline{margin-left:14px}

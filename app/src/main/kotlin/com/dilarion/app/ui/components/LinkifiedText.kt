@@ -92,6 +92,10 @@ fun openChatLink(context: Context, href: String) {
         PendingMeetingLink.offer(code)
         return
     }
+    com.dilarion.app.data.org.GuestInviteLinks.parse(href)?.let { token ->
+        com.dilarion.app.data.org.PendingGuestInvite.offer(token)
+        return
+    }
     if (!MeetingLinks.isSafeWebLink(href)) return
     try {
         context.startActivity(

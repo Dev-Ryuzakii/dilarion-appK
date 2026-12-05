@@ -11,6 +11,7 @@ import { logoutSession } from './services/api';
 import { getLockedUser, isIdleExpired, markActive, setLockedUser } from './services/idleLock';
 import UpdateRequiredScreen from './components/UpdateRequiredScreen';
 import { checkForUpdate, type AvailableUpdate } from './services/updater';
+import { initOrgContext, onActiveOrgChange, setActiveOrg } from './services/orgContext';
 import {
   SESSION_KEY,
   SESSION_INVALID_EVENT,
@@ -66,6 +67,12 @@ const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchsta
 
 export default function App() {
   const [session, setSession] = useState<{ token: string; username: string } | null>(initialSession);
+  // Organization on screen (null = home). Guests of other organizations switch it.
+  const [activeOrg, setActiveOrgState] = useState<number | null>(() => (session ? initOrgContext(session.username) : null));
+  useEffect(() => onActiveOrgChange(setActiveOrgState), []);
+  useEffect(() => {
+    if (session) setActiveOrgState(initOrgContext(session.username));
+  }, [session?.username]);
   const [lockedUser, setLockedUserState] = useState<string | null>(() => (session ? null : getLockedUser()));
   // Set when the server retires the token out from under us, so the sign-in
   // screen can say why instead of the app silently emptying itself.
@@ -156,6 +163,7 @@ export default function App() {
   }
 
   function handleLogout() {
+    setActiveOrg(null);
     if (session) logoutSession(session.token);
     clearStoredSession();
     setLockedUser(null);
@@ -169,7 +177,9 @@ export default function App() {
   if (session) {
     return (
       <SetupWizard token={session.token} username={session.username}>
-        <HomeScreen token={session.token} username={session.username} onLogout={handleLogout} />
+        {/* Keyed by the active organization: switching remounts the home screen so
+            every list reloads for the organization now on screen. */}
+        <HomeScreen key={`org-${activeOrg ?? 'home'}`} token={session.token} username={session.username} onLogout={handleLogout} />
       </SetupWizard>
     );
   }

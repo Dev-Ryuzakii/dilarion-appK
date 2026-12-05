@@ -1707,6 +1707,7 @@ export default function ChatPanel({
 
       {showContactInfo && (
         <ContactInfoPanel
+          token={token}
           username={partner}
           online={partnerOnline}
           mediaCount={messages.filter(m => isImage(m.content_type) || isMedia(m.content_type)).length}

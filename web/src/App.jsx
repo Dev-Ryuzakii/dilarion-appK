@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import logoUrl from '../logo.jpg'
 import { parseStaffSheet, downloadStaffTemplate } from './staffSheet'
-import { forgotOrganizationPassword, getOrganization, getOrganizationUsers, inviteOrganizationStaff, loginOrganization, resendStaffInvite, resendStaffInvites, resetOrganizationPassword, resetStaffLogin, submitOrganization, getOrgStaffPrivileges, setStaffPrivileges, sendOrgBroadcast, getOrgBroadcasts, getOrgDeletionRequests, approveOrgDeletion, denyOrgDeletion, getOrgResetRequests, approveOrgReset, denyOrgReset, getPermissionCatalog, getOrgRoles, createOrgRole, updateOrgRole, deleteOrgRole, getMemberRoles, assignMemberRole, getGroupPolicies, setGroupPolicy } from './api'
+import { forgotOrganizationPassword, getOrganization, getOrganizationUsers, inviteOrganizationStaff, loginOrganization, resendStaffInvite, resendStaffInvites, resetOrganizationPassword, resetStaffLogin, submitOrganization, getOrgStaffPrivileges, setStaffPrivileges, sendOrgBroadcast, getOrgBroadcasts, getOrgDeletionRequests, approveOrgDeletion, denyOrgDeletion, getOrgResetRequests, approveOrgReset, denyOrgReset, getPermissionCatalog, getOrgRoles, createOrgRole, updateOrgRole, deleteOrgRole, getMemberRoles, assignMemberRole, getGroupPolicies, setGroupPolicy, getGuestOptions, getGuestInvites, createGuestInvite, revokeGuestInvite, getGuests, updateGuest, revokeGuest, getOutboundGuests, setGuestPolicy } from './api'
 // Installers are served from file storage (e.g. a public Afribase bucket) set
 // in VITE_DOWNLOAD_BASE.
 // Empty = same folder as the site, for local testing.
@@ -479,6 +479,116 @@ function BroadcastView({ token,orgName }){
       {history.length===0?<div className="empty-state"><Icon name="megaphone" size={34}/><h3>No broadcasts yet</h3><p>Your official announcements will appear here.</p></div>:<ul className="broadcast-list">{history.map(b=><li key={b.id}><div className="broadcast-item-head"><strong>{b.title||'Announcement'}</strong><small>{new Date(b.created_at).toLocaleString()}</small></div><p>{b.message}</p><small className="broadcast-from">— {b.from}</small></li>)}</ul>}</div></div>
 }
 
+const DIRECTORY_MODES=[['everyone','Everyone in the organization'],['departments','Specific departments'],['users','Specific people'],['none','Nobody (only people they share a group with)']]
+const guestStatus=(s)=>s==='active'?'active':s==='left'||s==='inactive'?'pending':'inactive'
+const fmtDate=(d)=>d?new Date(d).toLocaleDateString():'—'
+const accessSummary=(g)=>[g.directory.mode==='everyone'?'Sees everyone':g.directory.mode==='none'?'Sees nobody':`Sees ${g.directory.mode==='departments'?`${g.directory.departments.length} dept.`:''}${g.directory.user_ids.length?` ${g.directory.user_ids.length} people`:''}`.trim(),g.dm&&'DMs',g.calls&&'calls',g.groups.group_ids.length?`${g.groups.group_ids.length} group${g.groups.group_ids.length===1?'':'s'}`:null,g.drive!=='none'&&`drive: ${g.drive}`].filter(Boolean).join(' · ')
+
+function PickList({ items,selected,onChange,placeholder }){
+  const [q,setQ]=useState('')
+  const shown=items.filter(i=>!q||`${i.label} ${i.sub||''}`.toLowerCase().includes(q.toLowerCase())).slice(0,80)
+  const flip=(id)=>onChange(selected.includes(id)?selected.filter(x=>x!==id):[...selected,id])
+  return <div className="pick-list"><label className="search"><Icon name="search" size={16}/><input value={q} onChange={e=>setQ(e.target.value)} placeholder={placeholder}/></label>
+    <div className="pick-items">{shown.map(i=><label key={i.id} className="priv-check"><input type="checkbox" checked={selected.includes(i.id)} onChange={()=>flip(i.id)}/><span>{i.label}{i.sub?<small> · {i.sub}</small>:null}</span></label>)}{shown.length===0&&<small className="muted">Nothing matches.</small>}</div>
+    {selected.length>0&&<small className="muted">{selected.length} selected</small>}</div>
+}
+
+function GrantEditor({ value:g,onChange,options,roleId,onRoleChange }){
+  const set=(patch)=>onChange({...g,...patch})
+  const check=(label,checked,fn)=><label className="priv-check"><input type="checkbox" checked={checked} onChange={e=>fn(e.target.checked)}/><span>{label}</span></label>
+  const people=options.people.map(p=>({id:p.id,label:p.full_name||p.username,sub:p.department}))
+  const groups=options.groups.map(x=>({id:x.id,label:x.name,sub:x.kind==='channel'?'channel':null}))
+  return <div className="grant-editor">
+    <div className="grant-block"><h3>Who they can see and contact</h3><select className="role-select" value={g.directory.mode} onChange={e=>set({directory:{...g.directory,mode:e.target.value}})}>{DIRECTORY_MODES.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
+      {g.directory.mode==='departments'&&<div className="priv-grid">{options.departments.length?options.departments.map(d=>check(d,g.directory.departments.includes(d),on=>set({directory:{...g.directory,departments:on?[...g.directory.departments,d]:g.directory.departments.filter(x=>x!==d)}}))):<small className="muted">No departments set on your staff yet.</small>}</div>}
+      {(g.directory.mode==='departments'||g.directory.mode==='users')&&<PickList items={people} selected={g.directory.user_ids} onChange={user_ids=>set({directory:{...g.directory,user_ids}})} placeholder={g.directory.mode==='departments'?'Also add people…':'Search staff…'}/>}
+      <small className="muted">Your staff only see this guest if the guest can see them.</small></div>
+    <div className="grant-block"><h3>Messaging and calls</h3><div className="priv-grid">{check('Direct messages',g.dm,dm=>set({dm}))}{check('Voice and video calls',g.calls,calls=>set({calls}))}{check('Start and schedule meetings',g.start_meetings,start_meetings=>set({start_meetings}))}{check('Receive official broadcasts',g.broadcast_receive,broadcast_receive=>set({broadcast_receive}))}{check('Use Dilarion AI',g.ai,ai=>set({ai}))}</div></div>
+    <div className="grant-block"><h3>Groups and channels</h3><PickList items={groups} selected={g.groups.group_ids} onChange={group_ids=>set({groups:{...g.groups,group_ids}})} placeholder="Add them to groups…"/>
+      <div className="priv-grid">{check('Browse and join public channels',g.groups.join_public_channels,join_public_channels=>set({groups:{...g.groups,join_public_channels}}))}{check('Create groups and channels',g.groups.create,create=>set({groups:{...g.groups,create}}))}</div></div>
+    <div className="grant-row">
+      <label className="field"><span>Files (Drive)</span><select className="role-select" value={g.drive} onChange={e=>set({drive:e.target.value})}><option value="none">No access</option><option value="shared">Only files shared with them</option><option value="member">Like a member</option></select></label>
+      <label className="field"><span>Whiteboards</span><select className="role-select" value={g.whiteboard} onChange={e=>set({whiteboard:e.target.value})}><option value="none">No access</option><option value="view">View</option><option value="edit">Edit</option></select></label>
+      <label className="field"><span>Role</span><select className="role-select" value={roleId??options.roles.find(r=>r.key==='guest')?.id??''} onChange={e=>onRoleChange(e.target.value?Number(e.target.value):null)}>{options.roles.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+    </div>
+    <p className="readonly-note"><Icon name="lock" size={15}/> Guests never get admin powers here, whatever role you pick.</p>
+  </div>
+}
+
+function GuestAccessModal({ token,guest,options,onClose,onSaved,onRevoke }){
+  const [grants,setGrants]=useState(guest.grants); const [roleId,setRoleId]=useState(guest.role?.id??null)
+  const [expires,setExpires]=useState(guest.expires_at?guest.expires_at.slice(0,10):''); const [state,setState]=useState({busy:false,error:''})
+  const save=async(e)=>{e.preventDefault();setState({busy:true,error:''});try{await updateGuest(token,guest.id,{grants,role_id:roleId??undefined,...(expires?{expires_at:new Date(`${expires}T23:59:59`).toISOString()}:{clear_expiry:true})});onSaved()}catch(err){setState({busy:false,error:err.message})}}
+  return <div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><form className="modal" onSubmit={save}>
+    <div className="modal-head"><div><span className="kicker">GUEST ACCESS</span><h2>{guest.full_name||guest.username}</h2><p>@{guest.username} · from {guest.home_organization||'another organization'}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close"/></button></div>
+    <GrantEditor value={grants} onChange={setGrants} options={options} roleId={roleId} onRoleChange={setRoleId}/>
+    <label className="field"><span>Access ends on (optional)</span><input type="date" value={expires} onChange={e=>setExpires(e.target.value)}/></label>
+    {state.error&&<div className="form-error">{state.error}</div>}
+    <div className="modal-actions"><button type="button" className="button ghost danger-text" onClick={()=>onRevoke(guest)}>Revoke access</button><span className="spacer"/><button type="button" className="button ghost" onClick={onClose}>Cancel</button><button className="button primary" disabled={state.busy}>{state.busy?'Saving…':'Save access'}</button></div>
+  </form></div>
+}
+
+function NewGuestInviteModal({ token,options,onClose,onCreated }){
+  const [form,setForm]=useState({label:'',uses:'single',expires:'168',email:'',days:''})
+  const [grants,setGrants]=useState(options.defaults); const [roleId,setRoleId]=useState(null)
+  const [state,setState]=useState({busy:false,error:''}); const [created,setCreated]=useState(null); const [copied,setCopied]=useState('')
+  const f=(k)=>(e)=>setForm({...form,[k]:e.target.value})
+  const submit=async(e)=>{e.preventDefault();setState({busy:true,error:''});try{const inv=await createGuestInvite(token,{label:form.label.trim()||undefined,max_uses:form.uses==='single'?1:null,expires_in_hours:form.expires?Number(form.expires):null,target_email:form.email.trim()||undefined,membership_days:form.days?Number(form.days):null,role_id:roleId,grants});setCreated(inv);setState({busy:false,error:''});onCreated()}catch(err){setState({busy:false,error:err.message})}}
+  const copy=(text,key)=>navigator.clipboard?.writeText(text).then(()=>{setCopied(key);setTimeout(()=>setCopied(''),1500)})
+  if(created)return <div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><div className="modal">
+    <div className="modal-head"><div><span className="kicker">INVITE LINK READY</span><h2>{created.label||'Guest invite'}</h2><p>Send this to the person you want to invite. It is shown once: copy it now.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close"/></button></div>
+    {[['web_link','Web link (opens the app)'],['link','App link']].map(([k,l])=>created[k]&&<div className="link-box" key={k}><small>{l}</small><code>{created[k]}</code><button type="button" className="button small outline" onClick={()=>copy(created[k],k)}>{copied===k?'Copied':'Copy'}</button></div>)}
+    <div className="modal-actions"><button type="button" className="button primary" onClick={onClose}>Done</button></div></div></div>
+  return <div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><form className="modal" onSubmit={submit}>
+    <div className="modal-head"><div><span className="kicker">INVITE A GUEST</span><h2>New guest invite link</h2><p>Someone from another organization joins as a guest with the access you set here. You can change it any time.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close"/></button></div>
+    <div className="grant-row">
+      <Field label="Name (for you)" value={form.label} onChange={f('label')} placeholder="e.g. Contractors from Acme"/>
+      <Field label="Only for this email (optional)" type="email" value={form.email} onChange={f('email')} placeholder="name@company.com"/>
+      <label className="field"><span>Link works</span><select className="role-select" value={form.uses} onChange={f('uses')}><option value="single">Once</option><option value="multi">For anyone with the link</option></select></label>
+      <label className="field"><span>Link expires</span><select className="role-select" value={form.expires} onChange={f('expires')}><option value="24">In 1 day</option><option value="168">In 7 days</option><option value="720">In 30 days</option><option value="">Never</option></select></label>
+      <label className="field"><span>Guest access lasts</span><select className="role-select" value={form.days} onChange={f('days')}><option value="">Until you remove it</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
+    </div>
+    <GrantEditor value={grants} onChange={setGrants} options={options} roleId={roleId} onRoleChange={setRoleId}/>
+    {state.error&&<div className="form-error">{state.error}</div>}
+    <div className="modal-actions"><button type="button" className="button ghost" onClick={onClose}>Cancel</button><button className="button primary" disabled={state.busy}>{state.busy?'Creating…':'Create invite link'}</button></div>
+  </form></div>
+}
+
+function GuestsView({ token,orgName }){
+  const [data,setData]=useState({options:null,guests:[],invites:[],outbound:null,loading:true,error:''})
+  const [tab,setTab]=useState('guests'); const [query,setQuery]=useState(''); const [showPast,setShowPast]=useState(false)
+  const [editing,setEditing]=useState(null); const [inviting,setInviting]=useState(false); const [busy,setBusy]=useState(''); const [notice,setNotice]=useState('')
+  const load=()=>Promise.all([getGuestOptions(token),getGuests(token),getGuestInvites(token),getOutboundGuests(token)]).then(([options,g,i,outbound])=>setData({options,guests:g.guests||[],invites:i.invites||[],outbound,loading:false,error:''})).catch(e=>setData(d=>({...d,loading:false,error:e.message})))
+  useEffect(()=>{load()},[token])
+  const act=async(key,fn,ok)=>{setBusy(key);setNotice('');try{await fn();if(ok)setNotice(ok);await load()}catch(e){setNotice(e.message)}finally{setBusy('')}}
+  const revoke=(g)=>{const name=g.full_name||g.username;if(!window.confirm(`Revoke ${name}'s guest access? They leave your groups and lose shared files here right away. Their own organization is not affected.`))return;setEditing(null);act(`r${g.id}`,()=>revokeGuest(token,g.id),`${name} is no longer a guest in ${orgName||'your organization'}.`)}
+  const revokeInvite=(inv)=>{if(window.confirm(`Revoke the invite link "${inv.label||`#${inv.id}`}"? Nobody new can join with it. Guests who already joined keep their access.`))act(`i${inv.id}`,()=>revokeGuestInvite(token,inv.id),'Invite link revoked.')}
+  if(data.loading)return <div className="loader-inline"><div className="loader"/><p>Loading guests…</p></div>
+  if(data.error)return <div className="form-error">{data.error}</div>
+  const q=query.toLowerCase()
+  const guests=data.guests.filter(g=>(showPast||g.status==='active')&&`${g.full_name||''} ${g.username||''} ${g.home_organization||''}`.toLowerCase().includes(q))
+  const active=data.guests.filter(g=>g.status==='active').length
+  const out=data.outbound||{memberships:[],allow_external_guest_memberships:true}
+  const outbound=out.memberships.filter(m=>`${m.full_name||''} ${m.username} ${m.organization}`.toLowerCase().includes(q))
+  return <>
+    <div className="summary-row"><div><Icon name="globe"/><span><strong>{active}</strong><small>Active guests</small></span></div><div><Icon name="send"/><span><strong>{data.invites.filter(i=>i.usable).length}</strong><small>Open invite links</small></span></div><div><Icon name="users"/><span><strong>{out.memberships.length}</strong><small>Staff who are guests elsewhere</small></span></div></div>
+    <div className="segmented">{[['guests','Guests'],['invites','Invite links'],['outbound','Our staff elsewhere']].map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>{setTab(k);setQuery('')}}>{l}</button>)}</div>
+    {notice&&<div className="notice-bar">{notice}<button className="icon-button" onClick={()=>setNotice('')} aria-label="Dismiss"><Icon name="close" size={14}/></button></div>}
+    {tab==='guests'&&<div className="roster-card"><div className="roster-tools"><div><h2>Guests</h2><span>People from other organizations working in {orgName||'yours'}</span></div><div className="roster-filters"><button className={`filter-chip${showPast?' on':''}`} onClick={()=>setShowPast(v=>!v)}>Show past guests</button><label className="search"><Icon name="search"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search guests"/></label><button className="button primary small" onClick={()=>{setNotice('');setInviting(true)}}><Icon name="plus" size={15}/> Invite guest</button></div></div>
+      <div className="table-wrap"><table><thead><tr><th>Guest</th><th>Access</th><th>Ends</th><th>Status</th><th/></tr></thead><tbody>{guests.map(g=><tr key={g.id}><td><div className="person"><span>{(g.full_name||g.username||'?').split(' ').map(x=>x[0]).join('').slice(0,2).toUpperCase()}</span><div><strong>{g.full_name||g.username}</strong><small>@{g.username} · {g.home_organization||'another organization'}</small></div></div></td><td><small>{g.role?.name||'Guest'} · {accessSummary(g.grants)}</small></td><td>{fmtDate(g.expires_at)}</td><td><span className={`status ${guestStatus(g.status)}`}>{g.status}</span></td><td className="row-action">{g.status==='active'&&<><button className="text-button inline" onClick={()=>setEditing(g)}>Edit access</button><button className="text-button inline" disabled={busy===`r${g.id}`} onClick={()=>revoke(g)}>{busy===`r${g.id}`?'Revoking…':'Revoke'}</button></>}</td></tr>)}</tbody></table>
+        {guests.length===0&&<div className="empty-state"><Icon name="globe" size={34}/><h3>{query?'No matching guests':'No guests yet'}</h3><p>{query?'Try a different search term.':'Create an invite link and send it to someone from another organization.'}</p>{!query&&<button className="button primary" onClick={()=>setInviting(true)}><Icon name="plus" size={16}/> Invite guest</button>}</div>}</div></div>}
+    {tab==='invites'&&<div className="roster-card"><div className="roster-tools"><div><h2>Invite links</h2><span>A link is shown once when you create it. Revoke it to stop new joins.</span></div><button className="button primary small" onClick={()=>{setNotice('');setInviting(true)}}><Icon name="plus" size={15}/> New invite link</button></div>
+      <div className="table-wrap"><table><thead><tr><th>Link</th><th>Used</th><th>Expires</th><th>Status</th><th/></tr></thead><tbody>{data.invites.map(inv=><tr key={inv.id}><td><strong>{inv.label||`Invite #${inv.id}`}</strong><small className="block">{inv.target_email?`Only for ${inv.target_email} · `:''}{inv.role?.name||'Guest'} · {accessSummary(inv.grants)}</small></td><td>{inv.use_count}{inv.max_uses?` / ${inv.max_uses}`:''}</td><td>{inv.expires_at?new Date(inv.expires_at).toLocaleString():'Never'}</td><td><span className={`status ${inv.usable?'active':inv.revoked?'inactive':'pending'}`}>{inv.usable?'open':inv.revoked?'revoked':'used up'}</span></td><td className="row-action">{!inv.revoked&&<button className="text-button inline" disabled={busy===`i${inv.id}`} onClick={()=>revokeInvite(inv)}>{busy===`i${inv.id}`?'Revoking…':'Revoke'}</button>}</td></tr>)}</tbody></table>
+        {data.invites.length===0&&<div className="empty-state"><Icon name="send" size={34}/><h3>No invite links yet</h3><p>Create one to bring in a guest from another organization.</p></div>}</div></div>}
+    {tab==='outbound'&&<div className="roster-card"><div className="roster-tools"><div><h2>Our staff elsewhere</h2><span>Staff of {orgName||'your organization'} who are guests in other organizations</span></div><label className="search"><Icon name="search"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search staff"/></label></div>
+      <div className="policy-row"><label className="priv-check"><input type="checkbox" checked={!!out.allow_external_guest_memberships} disabled={busy==='policy'} onChange={e=>{const allow=e.target.checked;if(!allow&&!window.confirm('Stop your staff from joining other organizations as guests? Their current guest memberships stop working until you allow it again.'))return;act('policy',()=>setGuestPolicy(token,allow),allow?'Staff may join other organizations as guests.':'Staff can no longer join other organizations as guests.')}}/><span>Let our staff join other organizations as guests</span></label></div>
+      <div className="table-wrap"><table><thead><tr><th>Staff member</th><th>Guest in</th><th>Since</th><th>Ends</th></tr></thead><tbody>{outbound.map(m=><tr key={`${m.user_id}-${m.organization}`}><td><div className="person"><span>{(m.full_name||m.username).split(' ').map(x=>x[0]).join('').slice(0,2).toUpperCase()}</span><div><strong>{m.full_name||m.username}</strong><small>@{m.username}</small></div></div></td><td>{m.organization}</td><td>{fmtDate(m.since)}</td><td>{fmtDate(m.expires_at)}</td></tr>)}</tbody></table>
+        {outbound.length===0&&<div className="empty-state"><Icon name="users" size={34}/><h3>{query?'No matching staff':'None of your staff are guests elsewhere'}</h3><p>{query?'Try a different search term.':'When your staff accept another organization’s invite, they appear here.'}</p></div>}</div></div>}
+    {editing&&<GuestAccessModal token={token} guest={editing} options={data.options} onClose={()=>setEditing(null)} onRevoke={revoke} onSaved={()=>{const name=editing.full_name||editing.username;setEditing(null);setNotice(`Saved ${name}'s access.`);load()}}/>}
+    {inviting&&<NewGuestInviteModal token={token} options={data.options} onClose={()=>setInviting(false)} onCreated={load}/>}
+  </>
+}
+
 function Dashboard({ token,logout }) {
   const [data,setData]=useState({organization:null,users:[],loading:true,error:''}); const [query,setQuery]=useState('')
   const [inviting,setInviting]=useState(false); const [notice,setNotice]=useState(''); const [resending,setResending]=useState(null)
@@ -498,9 +608,10 @@ function Dashboard({ token,logout }) {
   if(data.loading)return <main className="loading-screen"><div className="loader"/><p>Opening your organization portal…</p></main>
   if(data.error)return <main className="loading-screen"><p>{data.error}</p><button className="button primary" onClick={logout}>Return to login</button></main>
   const canInvite=data.organization?.permissions?.invite_staff!==false; const canReset=data.organization?.permissions?.reset_staff_login===true
-  return <main className="dashboard"><aside className="sidebar"><div><div className="side-org"><div className="org-avatar">{data.organization?.name?.slice(0,2).toUpperCase()}</div><div><small>ORGANIZATION</small><strong>{data.organization?.name}</strong></div></div><nav><button className={section==='staff'?'active':''} onClick={()=>setSection('staff')}><Icon name="users"/> Staff directory</button><button className={section==='roles'?'active':''} onClick={()=>setSection('roles')}><Icon name="shield"/> Roles &amp; permissions</button><button className={section==='team'?'active':''} onClick={()=>setSection('team')}><Icon name="sliders"/> Team admins</button><button className={section==='broadcast'?'active':''} onClick={()=>setSection('broadcast')}><Icon name="megaphone"/> Broadcast</button><button className={section==='deletions'?'active':''} onClick={()=>setSection('deletions')}><Icon name="lock"/> Deletion requests</button><button className={section==='resets'?'active':''} onClick={()=>setSection('resets')}><Icon name="key"/> Access resets</button></nav></div><button className="logout" onClick={logout}><Icon name="logout"/> Sign out</button></aside><section className="dash-content">
+  return <main className="dashboard"><aside className="sidebar"><div><div className="side-org"><div className="org-avatar">{data.organization?.name?.slice(0,2).toUpperCase()}</div><div><small>ORGANIZATION</small><strong>{data.organization?.name}</strong></div></div><nav><button className={section==='staff'?'active':''} onClick={()=>setSection('staff')}><Icon name="users"/> Staff directory</button><button className={section==='roles'?'active':''} onClick={()=>setSection('roles')}><Icon name="shield"/> Roles &amp; permissions</button><button className={section==='team'?'active':''} onClick={()=>setSection('team')}><Icon name="sliders"/> Team admins</button><button className={section==='guests'?'active':''} onClick={()=>setSection('guests')}><Icon name="globe"/> Guests</button><button className={section==='broadcast'?'active':''} onClick={()=>setSection('broadcast')}><Icon name="megaphone"/> Broadcast</button><button className={section==='deletions'?'active':''} onClick={()=>setSection('deletions')}><Icon name="lock"/> Deletion requests</button><button className={section==='resets'?'active':''} onClick={()=>setSection('resets')}><Icon name="key"/> Access resets</button></nav></div><button className="logout" onClick={logout}><Icon name="logout"/> Sign out</button></aside><section className="dash-content">
     {section==='roles'&&<><div className="dash-top"><div><span className="kicker">ORGANIZATION PORTAL</span><h1>Roles &amp; permissions</h1><p>Decide who can do what across {data.organization?.name}.</p></div></div><RolesView token={token}/></>}
     {section==='team'&&<><div className="dash-top"><div><span className="kicker">ORGANIZATION PORTAL</span><h1>Team admins</h1><p>Delegate company-wide powers to staff in {data.organization?.name}.</p></div></div><TeamAdminView token={token}/></>}
+    {section==='guests'&&<><div className="dash-top"><div><span className="kicker">ORGANIZATION PORTAL</span><h1>Guests</h1><p>Bring in people from other organizations and decide what they can see and do in {data.organization?.name}.</p></div></div><GuestsView token={token} orgName={data.organization?.name}/></>}
     {section==='broadcast'&&<><div className="dash-top"><div><span className="kicker">ORGANIZATION PORTAL</span><h1>Broadcast</h1><p>Send an official message to everyone in {data.organization?.name}.</p></div></div><BroadcastView token={token} orgName={data.organization?.name}/></>}
     {section==='resets'&&<><div className="dash-top"><div><span className="kicker">ORGANIZATION PORTAL</span><h1>Access reset requests</h1><p>Staff of {data.organization?.name} who lost their recovery code and need a new one.</p></div></div><ResetRequestsView token={token}/></>}
     {section==='deletions'&&<><div className="dash-top"><div><span className="kicker">ORGANIZATION PORTAL</span><h1>Deletion requests</h1><p>Review staff account-deletion requests for {data.organization?.name}.</p></div></div><DeletionRequestsView token={token}/></>}

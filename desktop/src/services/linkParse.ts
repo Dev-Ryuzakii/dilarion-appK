@@ -23,6 +23,27 @@ export function parseMeetingLink(url: string): string | null {
   return code && CODE_RE.test(code) ? decodeURIComponent(code) : null;
 }
 
+const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+/**
+ * The token in a guest invite link (dilarion://guest-invite/<token> or
+ * https://web.dilarion.xyz/guest-invite/<token>), or null. With
+ * `allowBareToken`, a pasted token on its own also counts.
+ */
+export function parseGuestInviteLink(raw: string, allowBareToken = false): string | null {
+  const text = (raw || '').trim();
+  if (allowBareToken && TOKEN_RE.test(text)) return text;
+  let u: URL;
+  try { u = new URL(text); } catch { return null; }
+  const host = u.hostname.toLowerCase();
+  const ours = u.protocol === 'dilarion:' || (/^https?:$/.test(u.protocol) && (host === 'dilarion.xyz' || host.endsWith('.dilarion.xyz')));
+  if (!ours) return null;
+  const parts = (u.protocol === 'dilarion:' ? `${u.hostname}${u.pathname}` : u.pathname).split('/').filter(Boolean);
+  const i = parts.indexOf('guest-invite');
+  const token = i >= 0 ? parts[i + 1] : undefined;
+  return token && TOKEN_RE.test(token) ? token : null;
+}
+
 const URL_RE = /\b((?:https?:\/\/|www\.)[^\s<>"'`]+)/gi;
 // Punctuation that ends a sentence, not the link. A ")" stays when the link
 // has its own "(" (Wikipedia-style URLs).

@@ -159,6 +159,7 @@ class MainActivity : FragmentActivity() {
         if (intent?.action != Intent.ACTION_VIEW) return
         val url = intent.dataString ?: return
         com.dilarion.app.utils.PendingMeetingLink.offer(com.dilarion.app.utils.MeetingLinks.parseMeetingLink(url))
+        com.dilarion.app.data.org.PendingGuestInvite.offer(com.dilarion.app.data.org.GuestInviteLinks.parse(url))
     }
 
     private fun extractIncomingCall(intent: Intent?): IncomingCallData? {
