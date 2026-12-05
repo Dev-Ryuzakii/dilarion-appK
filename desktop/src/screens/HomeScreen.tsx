@@ -113,6 +113,16 @@ import {
 } from '../components/Icons';
 import { userMessage } from '../services/errors';
 import { applyProfileUpdate } from '../services/people';
+import { activeOrgId, eventElsewhere, setActiveOrg, type OrgMembership } from '../services/orgContext';
+import { getMyOrganizations, getUnreadByOrg, takePendingGuestInvite } from '../services/guests';
+
+function mergeCounts(a: Record<number, number>, b: Record<number, number>): Record<number, number> {
+  const out: Record<number, number> = { ...a };
+  for (const [k, v] of Object.entries(b)) out[Number(k)] = (out[Number(k)] ?? 0) + v;
+  return out;
+}
+import { AcceptGuestInviteModal, GuestBadge, OPEN_GUEST_INVITE_EVENT, OrgSwitcher, SessionTokenContext } from '../components/OrgGuests';
+import GuestAdminModal from '../components/GuestAdmin';
 
 interface Props {
   token: string;
@@ -2233,6 +2243,60 @@ function ChannelBrowse({ token, onClose, onJoined }: { token: string; onClose: (
 }
 
 export default function HomeScreen({ token, username, onLogout }: Props) {
+  // Cross-organization guests: home + guest organizations for the switcher.
+  const [myOrgs, setMyOrgs] = useState<OrgMembership[]>([]);
+  const myOrgsRef = useRef<OrgMembership[]>([]);
+  myOrgsRef.current = myOrgs;
+  const [showGuestAdmin, setShowGuestAdmin] = useState(false);
+  const [guestInviteLink, setGuestInviteLink] = useState<string | null>(null);
+  const refreshMyOrgs = useCallback(() => {
+    getMyOrganizations(token).then(orgs => {
+      setMyOrgs(orgs);
+      const active = activeOrgId();
+      // The active guest organization is gone (revoked, expired, left): go home.
+      if (active && !orgs.some(o => o.id === active)) setActiveOrg(null);
+    }).catch(() => {});
+  }, [token]);
+  useEffect(() => { refreshMyOrgs(); }, [refreshMyOrgs]);
+  // Unread per organization for the switcher: direct messages from the server,
+  // plus group messages from other organizations seen on this screen.
+  const [orgUnread, setOrgUnread] = useState<Record<number, number>>({});
+  const [orgGroupUnread, setOrgGroupUnread] = useState<Record<number, number>>({});
+  const orgUnreadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshOrgUnread = useCallback(() => {
+    if (orgUnreadTimer.current) clearTimeout(orgUnreadTimer.current);
+    orgUnreadTimer.current = setTimeout(() => {
+      getUnreadByOrg(token).then(setOrgUnread).catch(() => {});
+    }, 800);
+  }, [token]);
+  useEffect(() => {
+    if (myOrgs.length < 2) return;
+    refreshOrgUnread();
+    const t = setInterval(refreshOrgUnread, 60_000);
+    return () => { clearInterval(t); if (orgUnreadTimer.current) clearTimeout(orgUnreadTimer.current); };
+  }, [myOrgs.length, refreshOrgUnread]);
+  const homeOrgId = () => myOrgsRef.current.find(o => o.role === 'home')?.id ?? null;
+  // Guests in the organization on screen, username -> home organization, for badges.
+  const [guestHomes, setGuestHomes] = useState<Record<string, string | null>>({});
+  useEffect(() => {
+    getUsers(token).then(users => {
+      const m: Record<string, string | null> = {};
+      users.forEach(u => { if (u.is_guest) m[u.username] = u.home_organization ?? null; });
+      setGuestHomes(m);
+    }).catch(() => {});
+  }, [token]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const link = (e as CustomEvent<{ link?: string }>).detail?.link;
+      if (link) setGuestInviteLink(link);
+    };
+    window.addEventListener(OPEN_GUEST_INVITE_EVENT, onOpen);
+    // An invite link opened in the browser before sign-in.
+    const pending = takePendingGuestInvite();
+    if (pending) setGuestInviteLink(pending);
+    return () => window.removeEventListener(OPEN_GUEST_INVITE_EVENT, onOpen);
+  }, []);
+
   // Calls work in the desktop app (own OS window) and now on the web build too
   // (rendered in-page via InPageCallHost over WebRTC/LiveKit). Only block when
   // the browser genuinely lacks WebRTC (very old browsers, non-secure context).
@@ -2550,11 +2614,29 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
         notifySessionInvalid('Your session expired or was replaced by a newer sign-in. Please sign in again.');
         return;
       }
+      if (msg.type === 'org_membership_revoked' || msg.type === 'org_membership_updated'
+          || msg.type === 'org_membership_suspended' || msg.type === 'org_guest_joined') {
+        refreshMyOrgs();
+        return;
+      }
       if (msg.type === 'org_broadcast') {
         const d = msg.data ?? {};
+        // Broadcasts from an organization other than the one on screen wait for a switch.
+        const fromOrg = typeof d.organization_id === 'number' ? d.organization_id : null;
+        const onScreen = activeOrgId() ?? myOrgsRef.current.find(o => o.role === 'home')?.id ?? null;
+        if (fromOrg && onScreen && fromOrg !== onScreen) return;
         setOrgBroadcast({ title: d.title as string | undefined, message: String(d.message ?? ''), from: d.from as string | undefined });
         try { playBeep(); } catch {}
         return;
+      }
+      // Messages and typing from another of my organizations: count, don't show.
+      if (msg.type === 'new_message' || msg.type === 'typing') {
+        const elsewhere = eventElsewhere(msg, homeOrgId());
+        if (elsewhere != null) {
+          if (msg.type === 'new_message') refreshOrgUnread();
+          return;
+        }
+        if (msg.type === 'new_message' && myOrgsRef.current.length > 1) refreshOrgUnread();
       }
       if (msg.type === 'new_message') {
         const sender = msg.data?.sender_username as string | undefined;
@@ -2776,6 +2858,15 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
   // thread if this user was removed or the group was deleted.
   useEffect(() => {
     const onGroupMsg = (msg: WsMessage) => {
+      if (msg.type === 'new_group_message') {
+        const elsewhere = eventElsewhere(msg, homeOrgId());
+        if (elsewhere != null) {
+          if (msg.data?.sender_username !== usernameRef.current) {
+            setOrgGroupUnread(prev => ({ ...prev, [elsewhere]: (prev[elsewhere] ?? 0) + 1 }));
+          }
+          return;
+        }
+      }
       if (msg.type === 'new_group_message') {
         const gid = msg.data?.group_id as number | undefined;
         const sender = msg.data?.sender_username as string | undefined;
@@ -3300,6 +3391,23 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
 
   // ── List Panel content ───────────────────────────────────────────────────────
 
+  function renderOrgSwitcher() {
+    const canManageGuests = orgPrivileges.includes('manage_staff');
+    if (myOrgs.length < 2 && !canManageGuests) return null;
+    return (
+      <SessionTokenContext.Provider value={token}>
+        <OrgSwitcher
+          orgs={myOrgs}
+          canManageGuests={canManageGuests}
+          onJoin={() => setGuestInviteLink('')}
+          onManageGuests={() => setShowGuestAdmin(true)}
+          onLeft={refreshMyOrgs}
+          unread={mergeCounts(orgUnread, orgGroupUnread)}
+        />
+      </SessionTokenContext.Provider>
+    );
+  }
+
   function renderListHeader() {
     return (
       <div style={hs.listHeader}>
@@ -3390,6 +3498,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
                     <div style={hs.itemInfo}>
                       <span style={{ ...hs.itemName, fontWeight: hasUnread ? 650 : 500, color: hasUnread || isActive ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
                         {c.is_self ? 'You' : c.username}
+                        {!c.is_self && c.username in guestHomes && <> <GuestBadge compact home={guestHomes[c.username]} /></>}
                         {cs?.is_locked && <LockBadge />}
                       </span>
                       {c.is_self && !isTyping && (
@@ -4012,6 +4121,19 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
         />
       )}
 
+      {showGuestAdmin && <GuestAdminModal token={token} onClose={() => setShowGuestAdmin(false)} />}
+      {guestInviteLink !== null && (
+        <AcceptGuestInviteModal
+          token={token}
+          initialLink={guestInviteLink || undefined}
+          onClose={() => setGuestInviteLink(null)}
+          onJoined={org => {
+            setGuestInviteLink(null);
+            refreshMyOrgs();
+            if (window.confirm(`You joined ${org.name} as a guest. Switch to it now?`)) setActiveOrg(org.id);
+          }}
+        />
+      )}
       {showBroadcastCompose && (
         <div
           onClick={(e) => { if (e.target === e.currentTarget) setShowBroadcastCompose(false); }}
@@ -4096,6 +4218,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
       <div className="app-card" style={hs.card}>
         <aside className="app-list-panel" style={{ ...hs.listPanel, width: layout.list }}>
           {renderListHeader()}
+          {renderOrgSwitcher()}
           <div style={hs.sidebarScroll}>
             <div className="app-nav-group" style={hs.navGroup}>
               <NavRow icon={<ChatTabIcon active={activeTab === 'chats'} />} label="Direct messages" active={activeTab === 'chats'} badge={unread.size} onClick={() => switchTab('chats')} />
@@ -4654,7 +4777,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
                         }} />
                       </div>
                       <div style={hs.itemInfo}>
-                        <span style={hs.itemName}>{u.username}</span>
+                        <span style={hs.itemName}>{u.username}{u.is_guest && <> <GuestBadge home={u.home_organization} /></>}</span>
                         <span style={{ fontSize: '0.72rem', color: u.is_active ? '#25d366' : 'var(--text-muted)' }}>
                           {u.is_active ? 'online' : 'offline'}
                         </span>

@@ -102,9 +102,41 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onSearch: () -> Unit = {},
     onLogout: () -> Unit,
+    orgVm: OrgGuestViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(HomeTab.HOME) }
+    val orgState by orgVm.state.collectAsState()
+    val inviteState by orgVm.invite.collectAsState()
+    val activeOrg by com.dilarion.app.data.org.OrgContext.active.collectAsState()
+    val pendingInvite by com.dilarion.app.data.org.PendingGuestInvite.token.collectAsState()
+    var orgError by remember { mutableStateOf<String?>(null) }
+    // Switching organization reloads the lists for the one now on screen.
+    var shownOrg by remember { mutableStateOf(activeOrg) }
+    LaunchedEffect(activeOrg) {
+        if (activeOrg != shownOrg) { shownOrg = activeOrg; viewModel.loadData() }
+    }
+    // An invite link opened from a browser, another app or a chat.
+    LaunchedEffect(pendingInvite) {
+        val t = pendingInvite ?: return@LaunchedEffect
+        com.dilarion.app.data.org.PendingGuestInvite.consume()
+        orgVm.openInvite(t)
+    }
+    GuestInviteDialog(
+        state = inviteState,
+        onPreview = orgVm::preview,
+        onAccept = orgVm::accept,
+        onDecline = orgVm::decline,
+        onClose = orgVm::closeInvite,
+        onSwitchTo = { org -> com.dilarion.app.data.org.OrgContext.setActive(org.id) },
+    )
+    orgError?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { orgError = null },
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { orgError = null }) { Text("OK") } },
+        )
+    }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
 
@@ -158,6 +190,16 @@ fun HomeScreen(
                     onSearch = onSearch,
                     onSettings = onSettings,
                     onLogout = { showLogoutDialog = true },
+                    orgSwitcher = {
+                        OrgSwitcherRow(
+                            state = orgState,
+                            activeOrgId = activeOrg,
+                            onSwitch = orgVm::switchTo,
+                            onJoin = { orgVm.openInvite() },
+                            onLeave = { o -> orgVm.leave(o) { orgError = it } },
+                        )
+                    },
+                    onJoinOrganization = { orgVm.openInvite() },
                 )
                 HomeTab.DMS -> DmsTab(uiState, onOpenChat, onNewChat, onSearch)
                 HomeTab.CALLS -> Column(Modifier.fillMaxSize()) {
@@ -291,6 +333,8 @@ private fun HomeTabContent(
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit,
+    orgSwitcher: @Composable () -> Unit = {},
+    onJoinOrganization: () -> Unit = {},
 ) {
     var channelsOpen by rememberSaveable { mutableStateOf(true) }
     var groupsOpen by rememberSaveable { mutableStateOf(true) }
@@ -332,6 +376,11 @@ private fun HomeTabContent(
                     IconButton(onClick = { showProfileMenu = true }) { Icon(Icons.Default.MoreVert, "More", tint = TextPrimary) }
                     DropdownMenu(expanded = showProfileMenu, onDismissRequest = { showProfileMenu = false }) {
                         DropdownMenuItem(
+                            text = { Text("Join an organization") },
+                            leadingIcon = { Icon(Icons.Default.Business, null) },
+                            onClick = { showProfileMenu = false; onJoinOrganization() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Log out", color = DilarionRed) },
                             leadingIcon = { Icon(Icons.Default.ExitToApp, null, tint = DilarionRed) },
                             onClick = { showProfileMenu = false; onLogout() },
@@ -340,6 +389,7 @@ private fun HomeTabContent(
                 }
             }
         }
+        item { orgSwitcher() }
         item { JumpToField("Jump to…", onSearch) }
 
         // Quick actions

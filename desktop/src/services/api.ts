@@ -52,6 +52,9 @@ export interface Contact {
   /** Short "about" line; clients fall back to job_title when empty. */
   bio?: string | null;
   has_profile_picture?: boolean;
+  /** A guest from another organization, in the organization on screen. */
+  is_guest?: boolean;
+  home_organization?: string | null;
 }
 
 export interface Group {

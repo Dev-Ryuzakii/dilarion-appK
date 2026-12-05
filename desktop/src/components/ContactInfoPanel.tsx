@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { MemberOf } from './OrgGuests';
 
 // Slide-in contact-info panel, opened from the chat header — avatar, call
 // buttons, and quick rows into things that already exist elsewhere (starred
@@ -88,6 +89,7 @@ function tint(name: string): string {
 }
 
 export default function ContactInfoPanel({
+  token,
   username,
   online,
   mediaCount,
@@ -102,6 +104,8 @@ export default function ContactInfoPanel({
   onDeleteChat,
   onClose,
 }: {
+  /** Enables the "Member of" section (home and shared guest organizations). */
+  token?: string;
   username: string;
   online?: boolean;
   mediaCount: number;
@@ -166,6 +170,12 @@ export default function ContactInfoPanel({
           <div style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>{username}</div>
           <div style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginTop: 4 }}>Dilarion contact</div>
         </div>
+
+        {token && (
+          <div style={sectionStyle}>
+            <MemberOf token={token} username={username} />
+          </div>
+        )}
 
         <div style={sectionStyle}>
           <Row

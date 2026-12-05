@@ -681,6 +681,8 @@ data class WsMessage(
     @SerializedName("group_id")    val groupId: Int? = null,
     val data: com.google.gson.JsonObject? = null,
     @SerializedName("command_type") val commandType: String? = null,
+    /** Organizations of the recipient this event belongs to (sent to guests only). */
+    @SerializedName("organization_ids") val organizationIds: List<Int>? = null,
     @SerializedName("command_id")   val commandId: Int? = null,
     val params: com.google.gson.JsonObject? = null,
     @SerializedName("is_typing")    val isTyping: Boolean? = null,

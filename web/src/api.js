@@ -54,6 +54,19 @@ export const assignMemberRole = (token, userId, roleId) => request(`/org/members
 export const getGroupPolicies = (token) => request('/org/groups/policies', { headers: { Authorization: `Bearer ${token}` } })
 export const setGroupPolicy = (token, groupId, settings) => request(`/groups/${groupId}/policy`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ settings }) })
 
+// Guests from other organizations (org_guests.py): invite links, the guest
+// list and its access editor, and this organization's staff who are guests elsewhere.
+const auth = (token) => ({ Authorization: `Bearer ${token}` })
+export const getGuestOptions = (token) => request('/organization/guest-options', { headers: auth(token) })
+export const getGuestInvites = (token) => request('/organization/guest-invites', { headers: auth(token) })
+export const createGuestInvite = (token, payload) => request('/organization/guest-invites', { method: 'POST', headers: auth(token), body: JSON.stringify(payload) })
+export const revokeGuestInvite = (token, id) => fetchNoContent(`/organization/guest-invites/${id}`, token)
+export const getGuests = (token) => request('/organization/guests', { headers: auth(token) })
+export const updateGuest = (token, id, payload) => request(`/organization/guests/${id}`, { method: 'PATCH', headers: auth(token), body: JSON.stringify(payload) })
+export const revokeGuest = (token, id) => fetchNoContent(`/organization/guests/${id}`, token)
+export const getOutboundGuests = (token) => request('/organization/outbound-guests', { headers: auth(token) })
+export const setGuestPolicy = (token, allow) => request('/organization/guest-policy', { method: 'PUT', headers: auth(token), body: JSON.stringify({ allow_external_guest_memberships: allow }) })
+
 // DELETE endpoints answer 204 with no body.
 async function fetchNoContent(path, token) {
   const response = await fetch(`${API_BASE}${path}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })

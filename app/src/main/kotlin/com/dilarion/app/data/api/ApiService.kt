@@ -995,4 +995,24 @@ interface ApiService {
 
     @DELETE("ai/conversations")
     suspend fun clearAiConversations(@Header("Authorization") bearer: String): Response<Unit>
+
+    // ── Cross-organization guests ──
+
+    @GET("me/organizations")
+    suspend fun getMyOrganizations(@Header("Authorization") bearer: String): Response<MyOrganizationsResponse>
+
+    @GET("me/organizations/unread")
+    suspend fun getUnreadByOrganization(@Header("Authorization") bearer: String): Response<OrgUnreadResponse>
+
+    @POST("me/organizations/{orgId}/leave")
+    suspend fun leaveOrganization(@Header("Authorization") bearer: String, @Path("orgId") orgId: Int): Response<Unit>
+
+    @GET("guest-invites/{token}/preview")
+    suspend fun previewGuestInvite(@Header("Authorization") bearer: String, @Path("token") token: String): Response<GuestInvitePreview>
+
+    @POST("guest-invites/{token}/accept")
+    suspend fun acceptGuestInvite(@Header("Authorization") bearer: String, @Path("token") token: String): Response<GuestInviteAccepted>
+
+    @POST("guest-invites/{token}/decline")
+    suspend fun declineGuestInvite(@Header("Authorization") bearer: String, @Path("token") token: String): Response<Unit>
 }

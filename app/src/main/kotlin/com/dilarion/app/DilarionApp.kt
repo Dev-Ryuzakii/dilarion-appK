@@ -22,10 +22,15 @@ class DilarionApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.dilarion.app.data.org.OrgContext.init(this)
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             combine(sessionManager.sessionToken, sessionManager.username) { token, name ->
                 if (token == null) null else name
-            }.collect { watchUser = it }
+            }.collect {
+                watchUser = it
+                // Each signed-in user keeps their own last organization; signed out = home.
+                com.dilarion.app.data.org.OrgContext.setUser(it)
+            }
         }
         // Base1 Watch: errors, UX signals and wireframe session replay. The
         // abw_ ingest key is write-only and meant to ship in the app.

@@ -3,6 +3,7 @@ import { isTauri } from './platform';
 import { notifySessionInvalid } from './session';
 import { sessionRetirementReason } from './sessionAuth';
 import { reportFailedRequest } from './watch';
+import { checkOrgRefused, withOrgHeader } from './orgContext';
 
 /**
  * Use Tauri's native HTTP client in the desktop shell. Browser fetch is subject
@@ -11,6 +12,8 @@ import { reportFailedRequest } from './watch';
  * fetch and the server's web-origin CORS allowlist.
  */
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  // The organization this request acts in (home when none is picked).
+  init = withOrgHeader(init);
   let res: Response;
   if (isTauri()) {
     // Watch only sees window.fetch, so report plugin-http failures ourselves.
@@ -27,6 +30,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     res = await globalThis.fetch(input, init);
   }
 
+  await checkOrgRefused(res);
   const retirementReason = await sessionRetirementReason(res);
   if (retirementReason) {
     // Read from a clone so the caller still gets an untouched body.
