@@ -10,6 +10,7 @@ class MeetingLinksTest {
 
     @Test fun parsesOurMeetingLinks() {
         assertEquals("ABC-1234", MeetingLinks.parseMeetingLink("https://web.dilarion.xyz/meet/ABC-1234"))
+        assertEquals("ABC-1234", MeetingLinks.parseMeetingLink("https://web-dilarion.eibstratoc.com/meet/ABC-1234"))
         assertEquals("ABC-1234", MeetingLinks.parseMeetingLink("  https://web.dilarion.xyz/meet/ABC-1234/  "))
         assertEquals("ABC-1234", MeetingLinks.parseMeetingLink("https://dilarion.xyz/meet/ABC-1234?x=1"))
         assertEquals("ABC-1234", MeetingLinks.parseMeetingLink("dilarion://meet/ABC-1234"))
@@ -33,8 +34,8 @@ class MeetingLinksTest {
     }
 
     @Test fun linkForPrefersServerUrl() {
-        assertEquals("https://web.dilarion.xyz/meet/ABCD", MeetingLinks.linkFor("ABCD"))
-        assertEquals("https://web.dilarion.xyz/meet/ABCD", MeetingLinks.linkFor("ABCD", "null"))
+        assertEquals("https://web-dilarion.eibstratoc.com/meet/ABCD", MeetingLinks.linkFor("ABCD"))
+        assertEquals("https://web-dilarion.eibstratoc.com/meet/ABCD", MeetingLinks.linkFor("ABCD", "null"))
         assertEquals("https://x.dilarion.xyz/meet/Q", MeetingLinks.linkFor("ABCD", "https://x.dilarion.xyz/meet/Q"))
     }
 

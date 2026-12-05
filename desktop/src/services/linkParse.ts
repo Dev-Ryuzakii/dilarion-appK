@@ -1,7 +1,18 @@
 // Pure link helpers (no DOM, no Tauri) so node's test runner can load them.
-// Meeting links look like https://web.dilarion.xyz/meet/<JOIN_CODE>.
+// Meeting links look like https://web-dilarion.eibstratoc.com/meet/<JOIN_CODE>.
 
-export const MEETING_LINK_BASE = 'https://web.dilarion.xyz/meet';
+/** The production web app. The server's join_url / web_link is preferred; this
+ * only builds a link when an older server didn't send one. */
+export const WEB_APP_URL = 'https://web-dilarion.eibstratoc.com';
+export const MEETING_LINK_BASE = `${WEB_APP_URL}/meet`;
+
+/** Hosts whose links are Dilarion's: the eibstratoc.com deployments (production
+ * and test) and the older dilarion.xyz ones. */
+export function isDilarionWebHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'dilarion.xyz' || host.endsWith('.dilarion.xyz')
+    || host === 'eibstratoc.com' || host.endsWith('.eibstratoc.com');
+}
 
 export function meetingLinkFor(joinCode: string, serverUrl?: string | null): string {
   return serverUrl || `${MEETING_LINK_BASE}/${encodeURIComponent(joinCode)}`;
@@ -14,8 +25,7 @@ export function parseMeetingLink(url: string): string | null {
   let u: URL;
   try { u = new URL(url.trim()); } catch { return null; }
   if (!/^https?:$/.test(u.protocol) && u.protocol !== 'dilarion:') return null;
-  const host = u.hostname.toLowerCase();
-  const ours = host === 'dilarion.xyz' || host.endsWith('.dilarion.xyz') || u.protocol === 'dilarion:';
+  const ours = isDilarionWebHost(u.hostname) || u.protocol === 'dilarion:';
   if (!ours) return null;
   const parts = (u.protocol === 'dilarion:' ? `${u.hostname}${u.pathname}` : u.pathname).split('/').filter(Boolean);
   const i = parts.indexOf('meet');
@@ -27,7 +37,7 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 /**
  * The token in a guest invite link (dilarion://guest-invite/<token> or
- * https://web.dilarion.xyz/guest-invite/<token>), or null. With
+ * https://web-dilarion.eibstratoc.com/guest-invite/<token>), or null. With
  * `allowBareToken`, a pasted token on its own also counts.
  */
 export function parseGuestInviteLink(raw: string, allowBareToken = false): string | null {
@@ -35,8 +45,7 @@ export function parseGuestInviteLink(raw: string, allowBareToken = false): strin
   if (allowBareToken && TOKEN_RE.test(text)) return text;
   let u: URL;
   try { u = new URL(text); } catch { return null; }
-  const host = u.hostname.toLowerCase();
-  const ours = u.protocol === 'dilarion:' || (/^https?:$/.test(u.protocol) && (host === 'dilarion.xyz' || host.endsWith('.dilarion.xyz')));
+  const ours = u.protocol === 'dilarion:' || (/^https?:$/.test(u.protocol) && isDilarionWebHost(u.hostname));
   if (!ours) return null;
   const parts = (u.protocol === 'dilarion:' ? `${u.hostname}${u.pathname}` : u.pathname).split('/').filter(Boolean);
   const i = parts.indexOf('guest-invite');

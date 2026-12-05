@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseMeetingLink, splitLinks, meetingLinkFor, buildMeetingIcs } from '../src/services/linkParse.ts';
+import { parseMeetingLink, parseGuestInviteLink, splitLinks, meetingLinkFor, buildMeetingIcs } from '../src/services/linkParse.ts';
 
 test('meeting links resolve to their join code', () => {
   assert.equal(parseMeetingLink('https://web.dilarion.xyz/meet/AB12CD34'), 'AB12CD34');
   assert.equal(parseMeetingLink('https://dilarion.xyz/meet/AB12CD34/'), 'AB12CD34');
   assert.equal(parseMeetingLink('https://www.dilarion.xyz/meet/AB12CD34?x=1'), 'AB12CD34');
   assert.equal(parseMeetingLink('dilarion://meet/AB12CD34'), 'AB12CD34');
+  assert.equal(parseMeetingLink('https://web-dilarion.eibstratoc.com/meet/AB12CD34'), 'AB12CD34');
+});
+
+test('guest invite links from the production web app are ours', () => {
+  const tok = 'ye0FoU2UT0UQAQgjO2dn56nfF8lpmZE8';
+  assert.equal(parseGuestInviteLink(`https://web-dilarion.eibstratoc.com/guest-invite/${tok}`), tok);
+  assert.equal(parseGuestInviteLink(`https://web.dilarion.xyz/guest-invite/${tok}`), tok);
+  assert.equal(parseGuestInviteLink(`https://example.com/guest-invite/${tok}`), null);
 });
 
 test('other links are not meeting links', () => {
@@ -18,7 +26,7 @@ test('other links are not meeting links', () => {
 });
 
 test('meetingLinkFor prefers the server link', () => {
-  assert.equal(meetingLinkFor('AB12'), 'https://web.dilarion.xyz/meet/AB12');
+  assert.equal(meetingLinkFor('AB12'), 'https://web-dilarion.eibstratoc.com/meet/AB12');
   assert.equal(meetingLinkFor('AB12', 'https://x.dilarion.xyz/meet/AB12'), 'https://x.dilarion.xyz/meet/AB12');
 });
 
