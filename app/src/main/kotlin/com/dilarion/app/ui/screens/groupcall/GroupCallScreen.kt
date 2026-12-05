@@ -65,7 +65,6 @@ fun GroupCallScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val isVideo = callType == "video"
-    com.dilarion.app.security.HoldIdleLogoutWhileVisible()
 
     val permissions = if (isVideo) arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
     else arrayOf(Manifest.permission.RECORD_AUDIO)
