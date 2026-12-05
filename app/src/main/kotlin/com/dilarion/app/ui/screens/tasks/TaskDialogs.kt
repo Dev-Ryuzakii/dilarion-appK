@@ -28,7 +28,7 @@ fun CreateTaskDialog(
     groups: List<Group>,
     busy: Boolean,
     error: String?,
-    onCreate: (title: String, description: String?, groupId: Int?, isBreakout: Boolean, assignees: List<String>, breakoutGroups: List<TaskBreakoutGroupCreate>, recurrence: String?) -> Unit,
+    onCreate: (title: String, description: String?, groupId: Int?, isBreakout: Boolean, assignees: List<String>, breakoutGroups: List<TaskBreakoutGroupCreate>, recurrence: String?, due: java.time.LocalDateTime?, priority: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
@@ -38,6 +38,9 @@ fun CreateTaskDialog(
     var assignees by remember { mutableStateOf(setOf<String>()) }
     var breakoutGroups by remember { mutableStateOf(listOf(BreakoutDraft("Team A", setOf()))) }
     var recurrence by remember { mutableStateOf<String?>(null) }
+    var due by remember { mutableStateOf<java.time.LocalDateTime?>(null) }
+    var priority by remember { mutableStateOf("normal") }
+    val usernames = remember(users) { users.mapNotNull { it.username } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -50,6 +53,8 @@ fun CreateTaskDialog(
                 item {
                     OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description (optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                 }
+                item { DeadlinePicker(due) { due = it } }
+                item { PriorityPicker(priority) { priority = it } }
                 item {
                     Text("Group", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                     Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -102,17 +107,8 @@ fun CreateTaskDialog(
                 } else {
                     item {
                         Text("Assignees", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                        androidx.compose.foundation.layout.FlowRow(modifier = Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            users.forEach { u ->
-                                val uname = u.username ?: return@forEach
-                                val checked = assignees.contains(uname)
-                                FilterChip(
-                                    selected = checked,
-                                    onClick = { assignees = if (checked) assignees - uname else assignees + uname },
-                                    label = { Text(uname, fontSize = 10.sp) },
-                                )
-                            }
-                        }
+                        Spacer(Modifier.height(4.dp))
+                        UserSearchChips(usernames, assignees, onToggle = { u -> assignees = if (u in assignees) assignees - u else assignees + u })
                     }
                 }
                 item {
@@ -134,6 +130,8 @@ fun CreateTaskDialog(
                         assignees.toList(),
                         breakoutGroups.map { TaskBreakoutGroupCreate(it.name, it.usernames.toList()) },
                         recurrence,
+                        due,
+                        priority,
                     )
                 },
                 enabled = !busy && title.isNotBlank(),
@@ -204,10 +202,22 @@ fun TaskDetailDialog(
     onSubmitMyReport: (text: String) -> Unit = {},
     onAddPeople: (usernames: List<String>, groupName: String?) -> Unit = { _, _ -> },
     onDelete: () -> Unit = {},
+    onEditSave: (title: String, description: String, due: java.time.LocalDateTime?, priority: String, onDone: () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onRemovePerson: (String) -> Unit = {},
     onCompile: () -> Unit,
     onExport: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var editing by remember(task.taskId) { mutableStateOf(false) }
+    if (editing) {
+        EditTaskDialog(
+            task = task,
+            busy = busy,
+            onSave = { t, d, due, p -> onEditSave(t, d, due, p) { editing = false } },
+            onRemovePerson = onRemovePerson,
+            onDismiss = { editing = false },
+        )
+    }
     val myAssignee = task.assignees.find { it.username == currentUsername }
     var showTree by remember(task.taskId) { mutableStateOf(false) }
     var preview by remember(task.taskId) { mutableStateOf<Pair<String, String>?>(null) }
@@ -230,7 +240,19 @@ fun TaskDetailDialog(
                     item { Text(task.description, fontSize = 13.sp) }
                 }
                 item {
-                    Text("Status: ${task.status.replace("_", " ")}", fontSize = 12.sp, color = TextSecondary)
+                    val due = serverTimeToLocal(task.dueAt)
+                    val (_, prLabel, prColor) = priorityOf(task.priority)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Status: ${task.status.replace("_", " ")}", fontSize = 12.sp, color = TextSecondary)
+                        Text(prLabel, fontSize = 11.sp, color = prColor, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { editing = true }, enabled = !busy) { Text("Edit", fontSize = 12.sp) }
+                    }
+                    Text(
+                        if (due != null) "Deadline: " + due.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", java.util.Locale.getDefault()))
+                        else "No deadline",
+                        fontSize = 12.sp, color = TextSecondary,
+                    )
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -427,17 +449,11 @@ private fun AddPeopleSection(
         if (candidates.isEmpty()) {
             Text("Everyone's already on this task.", fontSize = 11.sp, color = TextSecondary)
         } else {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                candidates.forEach { u ->
-                    val uname = u.username ?: return@forEach
-                    val isSel = selected.contains(uname)
-                    FilterChip(
-                        selected = isSel,
-                        onClick = { if (isSel) selected.remove(uname) else selected.add(uname) },
-                        label = { Text(uname, fontSize = 10.sp) },
-                    )
-                }
-            }
+            UserSearchChips(
+                usernames = candidates.mapNotNull { it.username },
+                selected = selected.toSet(),
+                onToggle = { u -> if (u in selected) selected.remove(u) else selected.add(u) },
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val targetTeam = if (!task.isBreakout) null else if (creatingNew) newTeam.trim() else groupName

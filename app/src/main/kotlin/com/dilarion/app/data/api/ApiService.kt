@@ -509,6 +509,20 @@ interface ApiService {
         @Body request: com.dilarion.app.data.model.TaskAssigneesAddRequest,
     ): Response<com.dilarion.app.data.model.TaskItem>
 
+    @PATCH("tasks/{taskId}")
+    suspend fun updateTask(
+        @Header("Authorization") bearer: String,
+        @Path("taskId") taskId: Int,
+        @Body request: com.dilarion.app.data.model.TaskUpdateRequest,
+    ): Response<com.dilarion.app.data.model.TaskItem>
+
+    @DELETE("tasks/{taskId}/assignees/{username}")
+    suspend fun removeTaskAssignee(
+        @Header("Authorization") bearer: String,
+        @Path("taskId") taskId: Int,
+        @Path("username") username: String,
+    ): Response<com.dilarion.app.data.model.TaskItem>
+
     @GET("tasks")
     suspend fun listTasks(
         @Header("Authorization") bearer: String,

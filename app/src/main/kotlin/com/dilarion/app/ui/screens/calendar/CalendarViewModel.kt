@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dilarion.app.data.api.ApiService
 import com.dilarion.app.data.model.CalendarOccurrence
+import com.dilarion.app.data.model.CalendarTask
 import com.dilarion.app.security.SessionManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,7 @@ import javax.inject.Inject
 data class CalendarUiState(
     val cursor: YearMonth = YearMonth.now(),
     val occurrences: List<CalendarOccurrence> = emptyList(),
+    val tasks: List<CalendarTask> = emptyList(),
     val isLoading: Boolean = true,
 )
 
@@ -58,9 +60,13 @@ class CalendarViewModel @Inject constructor(
                     "Bearer $token",
                     gridStart.toInstant().toString(),
                     gridEnd.toInstant().toString(),
-                ).body()?.occurrences ?: emptyList()
-            }.onSuccess { occ ->
-                _uiState.value = _uiState.value.copy(occurrences = occ, isLoading = false)
+                ).body()
+            }.onSuccess { body ->
+                _uiState.value = _uiState.value.copy(
+                    occurrences = body?.occurrences ?: emptyList(),
+                    tasks = body?.tasks ?: emptyList(),
+                    isLoading = false,
+                )
             }.onFailure {
                 _uiState.value = _uiState.value.copy(isLoading = false)
             }

@@ -299,6 +299,8 @@ data class TaskItem(
     val description: String? = null,
     @SerializedName("due_at") val dueAt: String? = null,
     val status: String,
+    /** urgent / high / normal / low */
+    val priority: String? = "normal",
     @SerializedName("is_breakout") val isBreakout: Boolean = false,
     @SerializedName("group_id") val groupId: Int? = null,
     @SerializedName("created_by") val createdBy: String? = null,
@@ -364,6 +366,15 @@ data class TaskCreateRequest(
     @SerializedName("is_breakout") val isBreakout: Boolean = false,
     @SerializedName("breakout_groups") val breakoutGroups: List<TaskBreakoutGroupCreate>? = null,
     val recurrence: String? = null,
+    val priority: String = "normal",
+)
+
+data class TaskUpdateRequest(
+    val title: String? = null,
+    val description: String? = null,
+    @SerializedName("due_at") val dueAt: String? = null,
+    @SerializedName("clear_due_at") val clearDueAt: Boolean = false,
+    val priority: String? = null,
 )
 
 data class TaskStatusUpdateRequest(val status: String)
@@ -829,6 +840,16 @@ data class CalendarOccurrence(
 data class CalendarResponse(
     val occurrences: List<CalendarOccurrence> = emptyList(),
     val count: Int = 0,
+    /** Tasks with a deadline in the range. */
+    val tasks: List<CalendarTask> = emptyList(),
+)
+
+data class CalendarTask(
+    @SerializedName("task_id") val taskId: Int = 0,
+    val title: String = "",
+    @SerializedName("due_at") val dueAt: String = "",
+    val status: String = "open",
+    val priority: String = "normal",
 )
 
 // ─── Whiteboard ──────────────────────────────────────────────────────────────

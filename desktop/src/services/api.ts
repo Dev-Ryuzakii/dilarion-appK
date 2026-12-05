@@ -1143,10 +1143,21 @@ export interface GoogleCalendarEvent {
   html_link: string | null;
 }
 
+export interface CalendarTask {
+  task_id: number;
+  title: string;
+  due_at: string;
+  status: string;
+  priority: TaskPriority;
+  group_id: number | null;
+}
+
 export interface CalendarFeed {
   occurrences: CalendarOccurrence[];
   plans: PersonalPlan[];
   google_events: GoogleCalendarEvent[];
+  /** Tasks with a deadline in the range. */
+  tasks: CalendarTask[];
 }
 
 export async function getMeetingCalendar(token: string, start: string, end: string): Promise<CalendarFeed> {
@@ -1155,7 +1166,7 @@ export async function getMeetingCalendar(token: string, start: string, end: stri
   });
   if (!res.ok) throw new Error(`Failed to load calendar (${res.status})`);
   const body = await res.json();
-  return { occurrences: body.occurrences ?? [], plans: body.plans ?? [], google_events: body.google_events ?? [] };
+  return { occurrences: body.occurrences ?? [], plans: body.plans ?? [], google_events: body.google_events ?? [], tasks: body.tasks ?? [] };
 }
 
 // ── Personal calendar plans ───────────────────────────────────────────────────
@@ -2228,6 +2239,7 @@ export interface TaskItem {
   description: string | null;
   due_at: string | null;
   status: 'open' | 'in_progress' | 'completed' | 'cancelled';
+  priority?: TaskPriority;
   is_breakout: boolean;
   group_id: number | null;
   created_by: string;
@@ -2244,7 +2256,17 @@ export interface TaskItem {
   skipped_assignees?: { username: string; reason: string }[];
 }
 
+export type TaskPriority = 'urgent' | 'high' | 'normal' | 'low';
+
+export const TASK_PRIORITIES: { value: TaskPriority; label: string; color: string }[] = [
+  { value: 'urgent', label: 'Urgent', color: '#d83428' },
+  { value: 'high', label: 'High', color: '#ea7a1a' },
+  { value: 'normal', label: 'Normal', color: '#2563eb' },
+  { value: 'low', label: 'Low', color: '#6b7280' },
+];
+
 export interface TaskCreatePayload {
+  priority?: TaskPriority;
   title: string;
   description?: string;
   due_at?: string;
@@ -2280,6 +2302,25 @@ export async function addTaskAssignees(token: string, taskId: number, usernames:
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ usernames, group_name: groupName ?? null }),
+  });
+  return taskRequest(res);
+}
+
+/** Edit title, description, deadline or priority (creator/admin). */
+export async function updateTask(token: string, taskId: number, body: { title?: string; description?: string; due_at?: string; clear_due_at?: boolean; priority?: TaskPriority }): Promise<TaskItem> {
+  const res = await apiFetch(`${BASE}/tasks/${taskId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  return taskRequest(res);
+}
+
+/** Take someone off a task (direct assignee or breakout team member). */
+export async function removeTaskAssignee(token: string, taskId: number, username: string): Promise<TaskItem> {
+  const res = await apiFetch(`${BASE}/tasks/${taskId}/assignees/${encodeURIComponent(username)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
   });
   return taskRequest(res);
 }

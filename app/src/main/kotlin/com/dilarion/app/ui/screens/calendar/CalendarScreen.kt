@@ -67,6 +67,13 @@ fun CalendarScreen(
         state.occurrences.groupBy { parseIsoToZoned(it.occurrenceStart).toLocalDate() }
     }
     val selectedOccs = occurrencesByDay[selectedDay].orEmpty().sortedBy { it.occurrenceStart }
+    // Task deadlines share the grid with meetings (green dots / cards).
+    val tasksByDay = remember(state.tasks) {
+        state.tasks.mapNotNull { t -> com.dilarion.app.ui.screens.tasks.serverTimeToLocal(t.dueAt)?.let { it to t } }
+            .groupBy({ it.first.toLocalDate() }, { it })
+    }
+    val selectedTasks = tasksByDay[selectedDay].orEmpty().sortedBy { it.first }
+    val selectedCount = selectedOccs.size + selectedTasks.size
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -122,6 +129,7 @@ fun CalendarScreen(
                                 isToday = day == today,
                                 isSelected = day == selectedDay,
                                 count = occurrencesByDay[day]?.size ?: 0,
+                                taskCount = tasksByDay[day]?.size ?: 0,
                                 modifier = Modifier.weight(1f),
                                 onClick = { selectedDay = day },
                             )
@@ -164,14 +172,14 @@ fun CalendarScreen(
                     )
                     Text(
                         selectedDay.format(DateTimeFormatter.ofPattern("MMMM d, yyyy")) +
-                            " · " + when (selectedOccs.size) { 0 -> "nothing planned"; 1 -> "1 meeting"; else -> "${selectedOccs.size} meetings" },
+                            " · " + when (selectedCount) { 0 -> "nothing planned"; 1 -> "1 item"; else -> "$selectedCount items" },
                         fontSize = 13.sp, color = TextSecondary,
                     )
                 }
             }
         }
 
-        if (selectedOccs.isEmpty()) {
+        if (selectedCount == 0) {
             item {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFF6F7F9))
@@ -186,6 +194,9 @@ fun CalendarScreen(
         }
         items(selectedOccs, key = { "${it.meetingId}-${it.occurrenceStart}" }) { occ ->
             CalendarOccurrenceCard(occ, onJoin = { onJoinMeeting(occ.joinCode, occ.title) })
+        }
+        items(selectedTasks, key = { "task-${it.second.taskId}" }) { (due, task) ->
+            CalendarTaskCard(task, due)
         }
     }
 }
@@ -205,6 +216,7 @@ private fun DayCell(
     isToday: Boolean,
     isSelected: Boolean,
     count: Int,
+    taskCount: Int = 0,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
@@ -238,6 +250,9 @@ private fun DayCell(
         Row(Modifier.height(6.dp).padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             repeat(count.coerceAtMost(3)) {
                 Box(Modifier.size(4.dp).clip(CircleShape).background(if (inMonth) DilarionRed else DilarionRedLight))
+            }
+            repeat(taskCount.coerceAtMost(3 - count.coerceAtMost(3)).coerceAtLeast(if (taskCount > 0) 1 else 0)) {
+                Box(Modifier.size(4.dp).clip(CircleShape).background(if (inMonth) TaskGreen else TaskGreen.copy(alpha = 0.4f)))
             }
         }
     }
@@ -274,6 +289,39 @@ private fun CalendarOccurrenceCard(occ: CalendarOccurrence, onJoin: () -> Unit) 
             color = if (live) SurfaceWhite else DilarionRed,
             modifier = Modifier.clip(RoundedCornerShape(50)).background(if (live) DilarionRed else DilarionRedSoft)
                 .clickable(onClick = onJoin).padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+private val TaskGreen = Color(0xFF15803D)
+
+@Composable
+private fun CalendarTaskCard(task: com.dilarion.app.data.model.CalendarTask, due: java.time.LocalDateTime) {
+    val (_, prLabel, prColor) = com.dilarion.app.ui.screens.tasks.priorityOf(task.priority)
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceWhite)
+            .border(1.dp, BorderGrey, RoundedCornerShape(16.dp)).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(4.dp).height(44.dp).clip(RoundedCornerShape(2.dp)).background(TaskGreen))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                task.title.ifBlank { "Task" }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = TextPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "Due ${due.format(DateTimeFormatter.ofPattern("h:mm a"))} · ${task.status.replace("_", " ")}",
+                fontSize = 12.sp, color = TextSecondary, maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (task.priority == "normal") "Task" else prLabel,
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            color = if (task.priority == "normal") TaskGreen else prColor,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(TaskGreen.copy(alpha = 0.10f))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
 }

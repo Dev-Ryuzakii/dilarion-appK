@@ -2243,6 +2243,8 @@ function ChannelBrowse({ token, onClose, onJoined }: { token: string; onClose: (
 }
 
 export default function HomeScreen({ token, username, onLogout }: Props) {
+  // A task opened from its deadline on the calendar.
+  const [openTaskId, setOpenTaskId] = useState<number | null>(null);
   // Cross-organization guests: home + guest organizations for the switcher.
   const [myOrgs, setMyOrgs] = useState<OrgMembership[]>([]);
   const myOrgsRef = useRef<OrgMembership[]>([]);
@@ -4010,12 +4012,13 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
             group_id: occ.group_id,
             waiting_room_enabled: occ.waiting_room_enabled,
           })}
+          onOpenTask={(taskId: number) => { setOpenTaskId(taskId); switchTab('tasks'); }}
         />
       );
     }
 
     if (activeTab === 'tasks') {
-      return <TasksPanel token={token} myUsername={username} groups={groups} />;
+      return <TasksPanel token={token} myUsername={username} groups={groups} initialTaskId={openTaskId} />;
     }
 
     if (activeTab === 'reminders') {
