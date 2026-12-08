@@ -85,7 +85,7 @@ import { CallType, IncomingCall } from './CallModal';
 import { openCallWindow, UPGRADE_TO_GALLERY_EVENT } from '../services/callWindow';
 import { isTauri, saveBlob } from '../services/platform';
 import {
-  OPEN_MEETING_LINK_EVENT, takePendingMeetingCode, meetingLinkFor, buildMeetingIcs, meetingInviteText, parseMeetingLink,
+  OPEN_MEETING_LINK_EVENT, takePendingMeetingCode, meetingLinkFor, buildMeetingIcs, meetingInviteText, parseMeetingLink, openExternalUrl,
 } from '../services/meetingLinks';
 import { prefetchIceServers } from '../services/livekitConnect';
 import InPageCallHost from '../components/InPageCallHost';
@@ -2350,7 +2350,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
   const [orgBroadcast, setOrgBroadcast] = useState<{ title?: string; message: string; from?: string } | null>(null);
   // Global incoming-message toasts — shown on EVERY page (tasks, settings, calls…)
   // so a user never has to be on the Chats tab to know a message arrived.
-  const [toasts, setToasts] = useState<{ id: number; sender: string; group?: string }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; sender: string; group?: string; share?: { text: string; url?: string } }[]>([]);
   // Org-wide privileges this account holds — gates the broadcast composer.
   const [orgPrivileges, setOrgPrivileges] = useState<string[]>([]);
   const [showBroadcastCompose, setShowBroadcastCompose] = useState(false);
@@ -2586,6 +2586,17 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
   // Show a dismissable toast for an incoming message, on any page, and an OS
   // notification when the window isn't focused. Auto-dismisses after 6s.
   const toastSeq = useRef(0);
+  // A Drive document, file or folder was shared with me: toast that opens it in the browser.
+  function pushShareToast(sender: string, text: string, url?: string) {
+    const id = ++toastSeq.current;
+    setToasts(prev => [...prev, { id, sender, share: { text, url } }].slice(-4));
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 12000);
+    try {
+      if (typeof document !== 'undefined' && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        new Notification('Shared with you', { body: text });
+      }
+    } catch { /* notifications unavailable */ }
+  }
   function pushMessageToast(sender: string, group?: string) {
     const id = ++toastSeq.current;
     setToasts(prev => [...prev.filter(t => t.sender !== sender || t.group !== group), { id, sender, group }].slice(-4));
@@ -2626,6 +2637,13 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
       if (msg.type === 'org_membership_revoked' || msg.type === 'org_membership_updated'
           || msg.type === 'org_membership_suspended' || msg.type === 'org_guest_joined') {
         refreshMyOrgs();
+        return;
+      }
+      if (msg.type === 'drive_item_shared') {
+        const d = msg.data ?? {};
+        const url = typeof d.url === 'string' && d.url.startsWith('https://') ? d.url : undefined;
+        pushShareToast(String(d.shared_by_name ?? d.shared_by ?? 'Someone'), String(d.text ?? 'A document was shared with you'), url);
+        try { playBeep(); } catch {}
         return;
       }
       if (msg.type === 'org_broadcast') {
@@ -4073,6 +4091,7 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
               key={t.id}
               onClick={() => {
                 setToasts(prev => prev.filter(x => x.id !== t.id));
+                if (t.share) { if (t.share.url) openExternalUrl(t.share.url); return; }
                 if (t.group) { switchTab('groups'); }
                 else { switchTab('chats'); openContact(t.sender); }
               }}
@@ -4084,10 +4103,10 @@ export default function HomeScreen({ token, username, onLogout }: Props) {
             >
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {t.group ? `${t.sender} · ${t.group}` : t.sender === username ? 'You' : t.sender}
+                  {t.share ? 'Shared with you' : t.group ? `${t.sender} · ${t.group}` : t.sender === username ? 'You' : t.sender}
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                  {t.group ? 'New group message — tap to open' : t.sender === username ? 'New meeting recording or notes — tap to open' : 'New message — tap to open'}
+                  {t.share ? `${t.share.text}${t.share.url ? ' — tap to open in Drive' : ''}` : t.group ? 'New group message — tap to open' : t.sender === username ? 'New meeting recording or notes — tap to open' : 'New message — tap to open'}
                 </div>
               </div>
               <button
