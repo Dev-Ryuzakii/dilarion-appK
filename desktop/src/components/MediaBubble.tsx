@@ -911,7 +911,7 @@ export function DocumentBubble({
         return;
       }
       onMasterTokenSaved(mToken);
-      const blob = await downloadMedia(token, mediaId);
+      const blob = await downloadMedia(token, mediaId, { preview: 'pdf' });
       const buf = new Uint8Array(await blob.arrayBuffer());
       const { mime } = sniffMedia(buf);
       setViewerData({ bytes: buf, mime });
