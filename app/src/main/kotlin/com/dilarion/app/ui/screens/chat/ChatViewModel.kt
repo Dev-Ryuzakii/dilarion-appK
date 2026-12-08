@@ -1094,7 +1094,21 @@ class ChatViewModel @Inject constructor(
                 } else {
                     apiService.downloadDecoyFile("Bearer $token", mediaId)
                 }
-                val bytes = resp.body()?.bytes() ?: return@launch
+                if (!resp.isSuccessful) {
+                    // Used to return silently here, so the tap looked dead or blank.
+                    _uiState.value = _uiState.value.copy(error = when (resp.code()) {
+                        410 -> "This document has expired and is no longer available."
+                        404 -> "This document was removed."
+                        403 -> "You don't have access to this document."
+                        else -> "Couldn't open this document (error ${resp.code()}). Please try again."
+                    })
+                    return@launch
+                }
+                val bytes = resp.body()?.bytes()
+                if (bytes == null || bytes.isEmpty()) {
+                    _uiState.value = _uiState.value.copy(error = "This document is empty or couldn't be downloaded.")
+                    return@launch
+                }
                 documentBytesCache[cacheKey] = bytes
                 _uiState.value = _uiState.value.copy(viewingDocumentKey = cacheKey)
             }.onFailure {

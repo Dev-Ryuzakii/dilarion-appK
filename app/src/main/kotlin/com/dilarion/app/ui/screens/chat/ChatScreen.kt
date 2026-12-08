@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -112,7 +114,9 @@ private fun isVideoMedia(item: MediaItem): Boolean =
 private fun isDocumentMedia(item: MediaItem): Boolean {
     if (isVoiceMedia(item) || isImageMedia(item) || isVideoMedia(item)) return false
     val ct = item.contentType
-    return ct?.startsWith("application/") == true || ct?.startsWith("media/") == true || item.mediaType == "raw"
+    // text/* (plain, csv, markdown) used to fall through to the image bubble and render blank.
+    return ct?.startsWith("application/") == true || ct?.startsWith("media/") == true || ct?.startsWith("text/") == true ||
+        item.mediaType == "raw"
 }
 
 /** Classifies a picked file's MIME type before upload — documents get a decoy-kind prompt. */
@@ -1247,40 +1251,17 @@ private fun PendingUploadBubble(upload: PendingUpload) {
 @Composable
 private fun DocumentViewerDialog(bytes: ByteArray, onDismiss: () -> Unit, onAsk: ((String) -> Unit)? = null) {
     val context = LocalContext.current
-    var pages by remember { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
+    var preview by remember { mutableStateOf<DocPreview?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var showAskDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(bytes) {
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                val tmp = File.createTempFile("docpreview", ".pdf", context.cacheDir)
-                tmp.writeBytes(bytes)
-                val pfd = try {
-                    android.os.ParcelFileDescriptor.open(tmp, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
-                } finally {
-                    tmp.delete()
-                }
-                val renderer = android.graphics.pdf.PdfRenderer(pfd)
-                val bitmaps = buildList {
-                    for (i in 0 until renderer.pageCount) {
-                        renderer.openPage(i).use { page ->
-                            val bmp = android.graphics.Bitmap.createBitmap(
-                                page.width * 2, page.height * 2, android.graphics.Bitmap.Config.ARGB_8888,
-                            )
-                            bmp.eraseColor(android.graphics.Color.WHITE)
-                            page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            add(bmp)
-                        }
-                    }
-                }
-                renderer.close()
-                pfd.close()
-                bitmaps
-            }
+        val result = withContext(Dispatchers.IO) { runCatching { buildDocPreview(context, bytes) } }
+        result.onSuccess { preview = it }.onFailure {
+            error = if (it is OutOfMemoryError) "This document is too large to preview on this phone. Open it on Dilarion desktop."
+            else it.toUserMessage("Couldn't open this document. Please try again.")
         }
-        result.onSuccess { pages = it }.onFailure { error = it.toUserMessage("Couldn't open this document. Please try again.") }
         loading = false
     }
 
@@ -1289,19 +1270,45 @@ private fun DocumentViewerDialog(bytes: ByteArray, onDismiss: () -> Unit, onAsk:
             when {
                 loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = SurfaceWhite)
                 error != null -> Text(error ?: "", color = Color(0xFFEF4444), modifier = Modifier.align(Alignment.Center).padding(24.dp))
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(pages) { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Document page",
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                            contentScale = ContentScale.FillWidth,
-                        )
+                else -> when (val p = preview) {
+                    is DocPreview.Pages -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(p.pages) { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Document page",
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+                                contentScale = ContentScale.FillWidth,
+                            )
+                        }
+                        if (p.shown < p.total) item {
+                            Text(
+                                "Showing the first ${p.shown} of ${p.total} pages. Open it on Dilarion desktop for the rest.",
+                                color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.fillMaxWidth().padding(12.dp), textAlign = TextAlign.Center,
+                            )
+                        }
                     }
+                    is DocPreview.Text -> Column(
+                        Modifier.fillMaxSize().statusBarsPadding().padding(top = 64.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)
+                    ) {
+                        Text(p.label, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(bottom = 8.dp))
+                        Column(
+                            Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color.White)
+                                .verticalScroll(rememberScrollState()).padding(16.dp)
+                        ) {
+                            Text(p.text, color = Color(0xFF1B2733), style = MaterialTheme.typography.bodyMedium)
+                            if (p.truncated) Text("… preview shortened. Open it on Dilarion desktop for the full document.",
+                                color = Color(0xFF6B7785), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
+                        }
+                    }
+                    is DocPreview.Unsupported -> Text(p.message, color = Color.White, textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp))
+                    null -> Unit
                 }
             }
             IconButton(
