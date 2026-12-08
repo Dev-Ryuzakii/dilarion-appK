@@ -731,7 +731,7 @@ class ChatViewModel: ObservableObject {
         }
         state.documentError = nil
         do {
-            let path = state.unlockedMediaIds.contains(mediaId) ? "/media/download/\(mediaId)" : "/media/decoy-file/\(mediaId)"
+            let path = state.unlockedMediaIds.contains(mediaId) ? "/media/download/\(mediaId)?preview=pdf" : "/media/decoy-file/\(mediaId)"
             let data = try await APIClient.shared.getData(path)
             state.documentBytes[cacheKey] = data
             state.viewingDocumentMediaId = mediaId

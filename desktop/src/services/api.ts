@@ -510,8 +510,11 @@ export async function uploadGroupMedia(
 
 // ── Download media ─────────────────────────────────────────────────────────────
 
-export async function downloadMedia(token: string, mediaId: string): Promise<Blob> {
-  const res = await apiFetch(`${BASE}/media/download/${encodeURIComponent(mediaId)}`, {
+// preview 'pdf': the server returns Word, Excel and PowerPoint files as a PDF
+// (the viewer can't lay those out); other files come back unchanged.
+export async function downloadMedia(token: string, mediaId: string, opts: { preview?: 'pdf' } = {}): Promise<Blob> {
+  const query = opts.preview ? `?preview=${opts.preview}` : '';
+  const res = await apiFetch(`${BASE}/media/download/${encodeURIComponent(mediaId)}${query}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (res.status === 410) throw Object.assign(new Error('Media was already viewed and deleted'), { status: 410 });

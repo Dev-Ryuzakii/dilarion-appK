@@ -106,7 +106,11 @@ export default function DocumentPreview({ bytes, mime, onClose }: {
         {error ? <div role="alert" style={{ padding: 24, color: '#b91c1c' }}>{error}</div>
           : mime === 'application/pdf' ? (pdf ? <PdfPage key={pageNumber} pdf={pdf} number={pageNumber} /> : <div style={{ padding: 24 }}>Loading document…</div>)
           : isText ? <pre style={{ padding: 24, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: '#111' }}>{new TextDecoder().decode(bytes)}</pre>
-          : <div role="alert" style={{ padding: 24, color: '#111' }}>Preview is unavailable for this file type.</div>}
+          : <div role="alert" style={{ padding: 24, color: '#111' }}>
+            {bytes[0] === 0x50 && bytes[1] === 0x4b || bytes[0] === 0xd0 && bytes[1] === 0xcf
+              ? "This Word, Excel or PowerPoint file couldn't be converted for viewing right now. Please try again in a moment."
+              : 'Preview is unavailable for this file type.'}
+          </div>}
       </div>
       <span style={{ marginTop: 12, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>Secure media — close to return to chat</span>
     </div>,

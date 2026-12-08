@@ -1090,7 +1090,7 @@ class ChatViewModel @Inject constructor(
             val token = sessionManager.sessionToken.first() ?: return@launch
             runCatching {
                 val resp = if (useReal) {
-                    apiService.downloadMedia("Bearer $token", mediaId)
+                    apiService.downloadMedia("Bearer $token", mediaId, preview = "pdf")
                 } else {
                     apiService.downloadDecoyFile("Bearer $token", mediaId)
                 }

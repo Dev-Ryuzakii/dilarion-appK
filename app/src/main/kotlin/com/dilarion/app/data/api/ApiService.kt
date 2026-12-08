@@ -877,10 +877,12 @@ interface ApiService {
     @GET("media/inbox")
     suspend fun getMediaInbox(@Header("Authorization") bearer: String): Response<MediaInboxResponse>
 
+    /** preview = "pdf": Word, Excel and PowerPoint files come back as a PDF; others unchanged. */
     @GET("media/download/{mediaId}")
     suspend fun downloadMedia(
         @Header("Authorization") bearer: String,
         @Path("mediaId") mediaId: String,
+        @Query("preview") preview: String? = null,
     ): Response<ResponseBody>
 
     @GET("media/decoy-voice/{mediaId}")
