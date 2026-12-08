@@ -22,6 +22,8 @@ object NotificationHelper {
     const val CHANNEL_CALLS    = "dilarion_calls"
     const val NOTIF_ID_CALL    = 9002
     const val NOTIF_ID_MSG     = 9003
+    /** Drive shares use 20000..24095, one slot per item. */
+    const val NOTIF_ID_DRIVE_BASE = 20000
 
     const val ACTION_INCOMING_CALL = "com.dilarion.app.INCOMING_CALL"
     const val EXTRA_CALLER         = "caller_username"
@@ -159,6 +161,39 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .build()
+    }
+
+    /**
+     * A document, file or folder was shared with this user in Dilarion Drive.
+     * Drive lives on the web, so a tap opens it in the browser. The lock screen
+     * only shows "Shared with you"; the name stays private until unlocked.
+     */
+    fun showDriveShare(context: Context, itemId: String, text: String, url: String?) {
+        createChannels(context)
+        val open = url?.takeIf { it.startsWith("https://") }
+            ?.let { Intent(Intent.ACTION_VIEW, android.net.Uri.parse(it)) }
+            ?: Intent(context, MainActivity::class.java)
+        open.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        val tapPending = PendingIntent.getActivity(
+            context, itemId.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val public = Notification.Builder(context, CHANNEL_MESSAGES)
+            .setContentTitle("Shared with you")
+            .setContentText("Unlock to see what was shared")
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .build()
+        val notification = Notification.Builder(context, CHANNEL_MESSAGES)
+            .setContentTitle("Shared with you")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setContentIntent(tapPending)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(public)
+            .build()
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID_DRIVE_BASE + (itemId.hashCode() and 0xFFF), notification)
     }
 
     /** High-priority alert, e.g. a sign-in attempt from another device was blocked. */

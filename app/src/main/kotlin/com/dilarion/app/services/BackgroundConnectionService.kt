@@ -116,6 +116,14 @@ class BackgroundConnectionService : Service() {
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     nm.notify(NotificationHelper.NOTIF_ID_MSG, notif)
                 }
+                "drive_item_shared" -> {
+                    val data = msg.data ?: return@collect
+                    val itemId = data.get("item_id")?.takeIf { !it.isJsonNull }?.asString ?: return@collect
+                    val text = data.get("text")?.takeIf { !it.isJsonNull }?.asString
+                        ?: "A document was shared with you in Dilarion Drive"
+                    val url = data.get("url")?.takeIf { !it.isJsonNull }?.asString
+                    NotificationHelper.showDriveShare(this, itemId, text, url)
+                }
             }
         }
     }
